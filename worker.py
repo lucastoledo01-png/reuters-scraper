@@ -9,6 +9,7 @@ from pathlib import Path
 
 from reuters_images import run_images
 from acervo_api import criar_servidor
+from teste_de_rede import testar_rede
 
 
 def main() -> None:
@@ -30,6 +31,10 @@ def main() -> None:
     else:
         print("[worker] API desativada: ACERVO_API_TOKEN ausente", flush=True)
     print(f"[worker] acervo={raiz} intervalo={intervalo}s", flush=True)
+    try:
+        testar_rede()
+    except Exception as exc:
+        print(f"[rede] teste nao rodou: {exc!r}", flush=True)
     while True:
         try:
             codigo = asyncio.run(run_images(arquivo, headless=True, fonte="reuters"))

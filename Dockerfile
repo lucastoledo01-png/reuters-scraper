@@ -1,6 +1,7 @@
 FROM python:3.11-slim
 
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONUNBUFFERED=1 \
+    CRAWL4AI_NO_CLOUD_NOTICE=1
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
