@@ -44,14 +44,20 @@ def _hoje() -> str:
     return datetime.now(timezone.utc).date().isoformat()
 
 
-async def _buscar(token: str, pauta: str, quantos: int) -> list[dict]:
+class SemCredito(RuntimeError):
+    """O Apify recusou por cota ou pagamento: para o ciclo, o banco segue como reserva."""
+
+
+async def _buscar(token: str, pauta: str, quantos: int) -> list[dict] | None:
     url = f"https://api.apify.com/v2/acts/{ACTOR}/run-sync-get-dataset-items?memory=512&timeout=240"
     corpo = {"searchQueries": [pauta], "categoryUrls": [], "maxItems": quantos, "includeContent": False}
     async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=20.0)) as c:
         r = await c.post(url, json=corpo, headers={"Authorization": f"Bearer {token}"})
+    if r.status_code in (402, 403):
+        raise SemCredito(f"HTTP {r.status_code}: {r.text[:200]}")
     if r.status_code not in (200, 201):
-        print(f"  [apify] HTTP {r.status_code}: {r.text[:200]}")
-        return []
+        print(f"  [apify] HTTP {r.status_code}: {r.text[:200]} (pauta fica para o próximo ciclo)")
+        return None
     dados = r.json()
     return dados if isinstance(dados, list) else []
 
@@ -82,7 +88,13 @@ async def run_apify(queries_file: Path, raiz: Path) -> int:
                 break
             quantos = min(por_pauta, resta)
             print(f"\n=== [apify] {pauta}")
-            itens = await _buscar(token, pauta, quantos)
+            try:
+                itens = await _buscar(token, pauta, quantos)
+            except SemCredito as exc:
+                print(f"[apify] SEM CRÉDITO, coleta parada; a produção usa o banco como reserva. {exc}")
+                break
+            if itens is None:
+                continue
             estado["itens"] += len(itens)
             estado["pautas"][pauta] = {"quando": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                                        "itens": len(itens)}

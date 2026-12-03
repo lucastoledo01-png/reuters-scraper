@@ -366,10 +366,20 @@ class Catalogo:
         return next((r["caminho_relativo"] for r in self.registros if r["hash_url"] == hash_url), "?")
 
     def registrar(self, reg: RegistroCatalogo) -> None:
-        self.registros.append(reg.model_dump())
-        self.hashes.add(reg.hash_url)
-        self.sha1s.add(reg.sha1)
-        self._salvar()
+        # Dois escritores desde 03/12/2026: o ciclo do worker e a rota /upload, que
+        # recebe as fotos coletadas no Mac. Cada um relê o disco sob trava antes
+        # de gravar, senão o segundo apagaria o que o primeiro acabou de pôr.
+        import fcntl
+        with (self.raiz / ".catalogo.lock").open("a") as trava:
+            fcntl.flock(trava, fcntl.LOCK_EX)
+            no_disco = _ler_json(self.json_path, [])
+            conhecidos = {r.get("hash_url") for r in no_disco}
+            self.registros = no_disco + [r for r in self.registros if r.get("hash_url") not in conhecidos]
+            self.registros.append(reg.model_dump())
+            self.hashes = {r["hash_url"] for r in self.registros if r.get("hash_url")}
+            self.sha1s = {r["sha1"] for r in self.registros if r.get("sha1")}
+            self._salvar()
+            fcntl.flock(trava, fcntl.LOCK_UN)
 
     def _salvar(self) -> None:
         _gravar_json(self.json_path, self.registros)

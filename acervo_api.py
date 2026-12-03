@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 from hmac import compare_digest
 
 import diagnostico
+from apify_reuters import foto_e_da_pauta
 
 
 def criar_servidor(raiz: Path, token: str, porta: int = 80) -> ThreadingHTTPServer:
@@ -38,6 +39,46 @@ def criar_servidor(raiz: Path, token: str, porta: int = 80) -> ThreadingHTTPServ
             except (OSError, ValueError):
                 return []
 
+        def receber_foto(self) -> None:
+            """Uma foto coletada fora do servidor (o script do Mac), com o registro dela.
+
+            Corpo: os bytes do JPG. Cabeçalho X-Registro: o registro do catálogo em
+            JSON, base64. A foto passa pela mesma validação e deduplicação da coleta.
+            """
+            import base64, hashlib
+            from reuters_images import Catalogo, PastaPauta, RegistroCatalogo, validar_imagem
+            try:
+                tamanho = int(self.headers.get("Content-Length", "0"))
+                if tamanho < 1 or tamanho > 40 * 1024 * 1024:
+                    raise ValueError("tamanho")
+                reg = json.loads(base64.b64decode(self.headers.get("X-Registro", "")))
+                dados = self.rfile.read(tamanho)
+                if not isinstance(reg.get("hash_url"), str) or len(reg["hash_url"]) != 16:
+                    raise ValueError("hash_url")
+            except (ValueError, TypeError, KeyError):
+                self.json(400, {"error": "pedido inválido"})
+                return
+            ok, w, h, _fmt, motivo = validar_imagem(dados)
+            if not ok:
+                self.json(422, {"error": f"imagem recusada: {motivo}"})
+                return
+            catalogo = Catalogo(raiz)
+            sha1 = hashlib.sha1(dados).hexdigest()
+            if catalogo.ja_baixada(reg["hash_url"]) or sha1 in catalogo.sha1s:
+                self.json(200, {"ok": True, "duplicada": True})
+                return
+            pasta = PastaPauta(raiz, str(reg.get("pauta") or "mac"))
+            nome = pasta.nome_livre(Path(str(reg.get("nome_arquivo") or "foto")).stem.split("__" + reg["hash_url"][:4])[0][:120],
+                                    reg["hash_url"], "jpg")
+            reg.update({"caminho_relativo": f"{pasta.slug}/{nome}", "nome_arquivo": nome, "sha1": sha1,
+                        "largura": w, "altura": h, "resolucao": f"{w}x{h}",
+                        "tamanho_kb": round(len(dados) / 1024, 1), "pauta": pasta.pauta})
+            registro = RegistroCatalogo(**{k: v for k, v in reg.items() if k in RegistroCatalogo.model_fields})
+            pasta.salvar(dados, nome, registro)
+            catalogo.registrar(registro)
+            print(f"[upload] {nome} ({len(dados) / 1024:.0f} KB)", flush=True)
+            self.json(200, {"ok": True, "duplicada": False, "caminho": registro.caminho_relativo})
+
         def do_POST(self) -> None:
             if not self.autorizado():
                 return
@@ -45,6 +86,9 @@ def criar_servidor(raiz: Path, token: str, porta: int = 80) -> ThreadingHTTPServ
             if caminho_post == "/rede":
                 from teste_de_rede import testar_rede
                 self.json(200, {"resultados": testar_rede()})
+                return
+            if caminho_post == "/upload":
+                self.receber_foto()
                 return
             if caminho_post != "/search":
                 self.send_error(404)
@@ -73,12 +117,20 @@ def criar_servidor(raiz: Path, token: str, porta: int = 80) -> ThreadingHTTPServ
                         saida.write(pauta + "\n")
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
-            from apify_reuters import foto_e_da_pauta
             candidatos = [r for r in self.catalogo()
                           if r.get("pauta") == pauta and r.get("hash_url") not in excluir
                           and foto_e_da_pauta(pauta, r.get("legenda_completa") or "", r.get("titulo_materia") or "")]
+            reserva = False
+            if not candidatos:
+                # O banco como reserva (03/12/2026): sem foto desta pauta, qualquer foto
+                # do catálogo cuja legenda ou título traga todas as palavras dela.
+                candidatos = [r for r in self.catalogo()
+                              if r.get("hash_url") not in excluir
+                              and foto_e_da_pauta(pauta, r.get("legenda_completa") or "", r.get("titulo_materia") or "")]
+                reserva = bool(candidatos)
             candidatos.sort(key=lambda r: r.get("data_coleta") or "", reverse=True)
-            self.json(200, {"images": candidatos[:20], "pending": not bool(candidatos)})
+            self.json(200, {"images": candidatos[:20], "pending": not bool(candidatos) or reserva,
+                            "reserva": reserva})
 
         def do_GET(self) -> None:
             if not self.autorizado():
