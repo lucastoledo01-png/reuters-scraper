@@ -20,6 +20,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import os
 import re
 import sys
 from datetime import datetime, timezone
@@ -45,7 +46,7 @@ from crawl4ai.async_crawler_strategy import AsyncPlaywrightCrawlerStrategy
 # Caminhos e constantes
 # ─────────────────────────────────────────────────────────────────────────────
 BASE_DIR = Path(__file__).resolve().parent
-SESSION_DIR = BASE_DIR / "reuters_session"          # perfil persistente do navegador
+SESSION_DIR = Path(os.environ["ACERVO_PATH"]) / "reuters_session" if os.environ.get("ACERVO_PATH") else BASE_DIR / "reuters_session"
 COOKIES_BACKUP = SESSION_DIR / "storage_state.json"  # backup explícito de cookies (ver --login)
 OUTPUT_DIR = BASE_DIR / "output"
 
@@ -97,6 +98,7 @@ def build_browser_config(headless: bool = False, accept_downloads: bool = False,
     SESSION_DIR.mkdir(parents=True, exist_ok=True)
     return BrowserConfig(
         browser_type="chromium",          # motor; o "undetected" vem do UndetectedAdapter
+        proxy=os.environ.get("PROXY_URL") or None,
         # ↓↓↓ Deixe False até validar login/extração. Depois mude para True
         #     (ou rode com --headless) para execuções sem janela.
         headless=headless,
