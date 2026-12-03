@@ -73,8 +73,10 @@ def criar_servidor(raiz: Path, token: str, porta: int = 80) -> ThreadingHTTPServ
                         saida.write(pauta + "\n")
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
+            from apify_reuters import foto_e_da_pauta
             candidatos = [r for r in self.catalogo()
-                          if r.get("pauta") == pauta and r.get("hash_url") not in excluir]
+                          if r.get("pauta") == pauta and r.get("hash_url") not in excluir
+                          and foto_e_da_pauta(pauta, r.get("legenda_completa") or "", r.get("titulo_materia") or "")]
             candidatos.sort(key=lambda r: r.get("data_coleta") or "", reverse=True)
             self.json(200, {"images": candidatos[:20], "pending": not bool(candidatos)})
 
