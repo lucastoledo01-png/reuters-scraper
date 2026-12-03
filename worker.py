@@ -7,6 +7,10 @@ import time
 import threading
 from pathlib import Path
 
+import diagnostico
+
+diagnostico.espelhar_saida()
+
 from reuters_images import run_images
 from acervo_api import criar_servidor
 from teste_de_rede import testar_rede
@@ -27,7 +31,7 @@ def main() -> None:
     if token:
         servidor = criar_servidor(raiz, token, int(os.environ.get("ACERVO_API_PORT", "80")))
         threading.Thread(target=servidor.serve_forever, daemon=True).start()
-        print("[worker] API interna ativa", flush=True)
+        print(f"[worker] API interna ativa (versao {diagnostico.VERSAO})", flush=True)
     else:
         print("[worker] API desativada: ACERVO_API_TOKEN ausente", flush=True)
     print(f"[worker] acervo={raiz} intervalo={intervalo}s", flush=True)
