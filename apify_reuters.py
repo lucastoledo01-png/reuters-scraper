@@ -1,0 +1,93 @@
+"""Coleta das fotos da Reuters pelo Apify (03/12/2026).
+
+A Reuters (DataDome) bloqueia o IP da VPS, então a descoberta das matérias sai
+pelo Actor `piotrv1001/reuters-news-scraper`, que busca por palavra-chave e
+devolve a foto principal de cada matéria (`thumbnailUrl`). O arquivo da foto
+fica no CDN da Arc (cloudfront), fora do reuters.com, e baixa direto da VPS no
+tamanho original (3500 a 5500 px medidos).
+
+Custo: US$ 0,015 por item devolvido. O teto diário (`APIFY_ITENS_POR_DIA`,
+padrão 10) mantém o uso dentro do crédito grátis de US$ 5 por mês.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+
+import httpx
+
+from reuters_images import (
+    Candidata, Catalogo, PastaPauta, _credito_da_legenda, _gravar_json, _ler_json,
+    ler_queries, processar_candidata,
+)
+
+ACTOR = os.environ.get("APIFY_ACTOR") or "piotrv1001~reuters-news-scraper"
+ESTADO = "_apify.json"
+
+
+def _hoje() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+async def _buscar(token: str, pauta: str, quantos: int) -> list[dict]:
+    url = f"https://api.apify.com/v2/acts/{ACTOR}/run-sync-get-dataset-items?memory=512&timeout=240"
+    corpo = {"searchQueries": [pauta], "categoryUrls": [], "maxItems": quantos, "includeContent": False}
+    async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=20.0)) as c:
+        r = await c.post(url, json=corpo, headers={"Authorization": f"Bearer {token}"})
+    if r.status_code not in (200, 201):
+        print(f"  [apify] HTTP {r.status_code}: {r.text[:200]}")
+        return []
+    dados = r.json()
+    return dados if isinstance(dados, list) else []
+
+
+async def run_apify(queries_file: Path, raiz: Path) -> int:
+    token = os.environ.get("APIFY_TOKEN", "").strip()
+    if not token:
+        print("[apify] APIFY_TOKEN ausente: coleta pelo Apify desligada")
+        return 0
+    por_pauta = max(1, int(os.environ.get("APIFY_ITENS_POR_PAUTA") or "3"))
+    por_dia = max(0, int(os.environ.get("APIFY_ITENS_POR_DIA") or "10"))
+
+    estado_path = raiz / ESTADO
+    estado = _ler_json(estado_path, {"dia": "", "itens": 0, "pautas": {}})
+    if estado.get("dia") != _hoje():
+        estado["dia"], estado["itens"] = _hoje(), 0
+
+    # A pauta mais nova primeiro: é a que a produção do dia está esperando.
+    pautas = [p for p in reversed(ler_queries(queries_file)) if p not in estado["pautas"]]
+    catalogo = Catalogo(raiz)
+    print(f"[apify] {len(pautas)} pauta(s) nova(s) | gasto hoje {estado['itens']}/{por_dia} item(ns)")
+    novas_total = 0
+    async with httpx.AsyncClient(follow_redirects=True, timeout=httpx.Timeout(60.0)) as cliente:
+        for pauta in pautas:
+            resta = por_dia - estado["itens"]
+            if resta <= 0:
+                print("[apify] teto diário atingido; o resto fica para amanhã")
+                break
+            quantos = min(por_pauta, resta)
+            print(f"\n=== [apify] {pauta}")
+            itens = await _buscar(token, pauta, quantos)
+            estado["itens"] += len(itens)
+            estado["pautas"][pauta] = {"quando": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                       "itens": len(itens)}
+            _gravar_json(estado_path, estado)
+            pasta = PastaPauta(raiz, pauta)
+            for item in itens:
+                foto = item.get("thumbnailUrl")
+                if not foto or not item.get("url"):
+                    continue
+                legenda = item.get("thumbnailCaption") or ""
+                cand = Candidata(
+                    fonte="reuters", url_imagem=foto, url_download=foto, url_materia=item["url"],
+                    titulo_materia=item.get("title"), legenda=legenda,
+                    credito=_credito_da_legenda(legenda) or "Reuters", tipo_pagina="materia",
+                )
+                if await processar_candidata(cliente, pasta, catalogo, cand):
+                    novas_total += 1
+            print(f"  ✔ {pasta.salvas_agora} foto(s) nova(s) de {len(itens)} matéria(s)")
+    print(f"[apify] ciclo: {novas_total} foto(s) nova(s) | catálogo: {len(catalogo.registros)}")
+    return novas_total

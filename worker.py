@@ -12,6 +12,7 @@ import diagnostico
 diagnostico.espelhar_saida()
 
 from reuters_images import run_images
+from apify_reuters import run_apify
 from acervo_api import criar_servidor
 from teste_de_rede import testar_rede
 
@@ -41,8 +42,12 @@ def main() -> None:
         print(f"[rede] teste nao rodou: {exc!r}", flush=True)
     while True:
         try:
-            codigo = asyncio.run(run_images(arquivo, headless=True, fonte="reuters"))
-            print(f"[worker] ciclo encerrado, código={codigo}", flush=True)
+            novas = asyncio.run(run_apify(arquivo, raiz))
+            print(f"[worker] apify: {novas} foto(s) nova(s)", flush=True)
+            # A coleta direta no reuters.com esbarra no DataDome pela VPS; so com COLETA_DIRETA=1.
+            if os.environ.get("COLETA_DIRETA") == "1":
+                codigo = asyncio.run(run_images(arquivo, headless=True, fonte="reuters"))
+                print(f"[worker] ciclo direto encerrado, código={codigo}", flush=True)
         except Exception as exc:
             print(f"[worker] falha no ciclo: {exc!r}", flush=True)
         time.sleep(intervalo)
