@@ -97,10 +97,17 @@ def criar_servidor(raiz: Path, token: str, porta: int = 80) -> ThreadingHTTPServ
                     "log": diagnostico.ultimas_linhas(),
                 })
                 return
-            if not caminho.startswith("/images/"):
+            if caminho == "/catalogo":
+                campos = ("hash_url", "pauta", "titulo_materia", "legenda_completa", "credito",
+                          "url_materia", "data_coleta", "largura", "altura", "nome_arquivo", "fonte")
+                lista = sorted(self.catalogo(), key=lambda r: r.get("data_coleta") or "", reverse=True)
+                self.json(200, {"total": len(lista), "imagens": [{k: r.get(k) for k in campos} for r in lista]})
+                return
+            miniatura = caminho.startswith("/thumbs/")
+            if not (caminho.startswith("/images/") or miniatura):
                 self.send_error(404)
                 return
-            identificador = caminho.removeprefix("/images/")
+            identificador = caminho.removeprefix("/thumbs/" if miniatura else "/images/")
             if len(identificador) != 16 or any(c not in "0123456789abcdef" for c in identificador):
                 self.send_error(404)
                 return
@@ -112,6 +119,17 @@ def criar_servidor(raiz: Path, token: str, porta: int = 80) -> ThreadingHTTPServ
             if not arquivo.is_relative_to(raiz.resolve()) or not arquivo.is_file():
                 self.send_error(404)
                 return
+            if miniatura:
+                # Miniatura de 480 px para a galeria do painel, guardada em .thumbs/.
+                cache = raiz / ".thumbs" / f"{identificador}.jpg"
+                if not cache.is_file():
+                    from PIL import Image
+                    cache.parent.mkdir(exist_ok=True)
+                    with Image.open(arquivo) as img:
+                        img = img.convert("RGB")
+                        img.thumbnail((480, 480))
+                        img.save(cache, "JPEG", quality=80)
+                arquivo = cache
             dados = arquivo.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "image/jpeg")
