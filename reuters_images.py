@@ -257,6 +257,19 @@ def localizar_hd(label: Optional[str] = None) -> Optional[Path]:
 
 
 def trava_hd() -> Path:
+    acervo_path = os.environ.get("ACERVO_PATH")
+    if acervo_path:
+        raiz = Path(acervo_path).expanduser()
+        if not raiz.is_absolute() or not raiz.is_dir():
+            rs._alerta(f"ACERVO_PATH deve apontar para um diretório existente: {raiz}")
+            sys.exit(2)
+        try:
+            (raiz / ".teste_escrita").write_bytes(b"ok")
+            (raiz / ".teste_escrita").unlink()
+        except OSError as exc:
+            rs._alerta(f"ACERVO_PATH sem permissão de escrita: {raiz}: {exc}")
+            sys.exit(2)
+        return raiz
     hd = localizar_hd()
     if hd is None:
         rs._alerta(f"HD EXTERNO '{HD_LABEL}' NÃO ENCONTRADO\n"
@@ -873,6 +886,8 @@ async def coletar_connect(crawler, client, pasta, catalogo, pauta, *, headless, 
 # 10) Orquestração
 # ─────────────────────────────────────────────────────────────────────────────
 def ler_queries(arquivo: Path) -> list[str]:
+    if os.environ.get("ACERVO_PATH") and arquivo.name == "queries.txt":
+        arquivo = Path(os.environ["ACERVO_PATH"]) / "queries.txt"
     if not arquivo.exists() and not arquivo.is_absolute():
         arquivo = rs.BASE_DIR / arquivo
     if not arquivo.exists():
@@ -898,6 +913,7 @@ async def run_images(queries_file: Path, headless: bool = False, fonte: str = "a
     crawler = rs.build_crawler(headless=headless, accept_downloads=usar_connect,
                                downloads_path=str(TMP_DOWNLOADS) if usar_connect else None)
     client = httpx.AsyncClient(
+        proxy=os.environ.get("PROXY_URL") or None,
         follow_redirects=True, timeout=httpx.Timeout(60.0),
         headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
                                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -907,7 +923,7 @@ async def run_images(queries_file: Path, headless: bool = False, fonte: str = "a
     pasta: Optional[PastaPauta] = None
     try:
         for n, pauta in enumerate(pautas, 1):
-            if localizar_hd() is None:
+            if not raiz.is_dir() or (not os.environ.get("ACERVO_PATH") and localizar_hd() is None):
                 rs._alerta(f"HD '{HD_LABEL}' foi desconectado. Interrompendo (progresso salvo).")
                 return 2
             pasta = PastaPauta(raiz, pauta)
