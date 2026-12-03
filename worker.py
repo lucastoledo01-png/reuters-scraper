@@ -42,8 +42,11 @@ def main() -> None:
         print(f"[rede] teste nao rodou: {exc!r}", flush=True)
     while True:
         try:
-            novas = asyncio.run(run_apify(arquivo, raiz))
-            print(f"[worker] apify: {novas} foto(s) nova(s)", flush=True)
+            # Desde 03/12/2026 o Apify é o nível 3, chamado pelo Claude na hora (POST /apify).
+            # O laço automático só roda com APIFY_AUTOMATICO=1.
+            if os.environ.get("APIFY_AUTOMATICO") == "1":
+                novas = asyncio.run(run_apify(arquivo, raiz))
+                print(f"[worker] apify: {novas} foto(s) nova(s)", flush=True)
             # A coleta direta no reuters.com esbarra no DataDome pela VPS; so com COLETA_DIRETA=1.
             if os.environ.get("COLETA_DIRETA") == "1":
                 codigo = asyncio.run(run_images(arquivo, headless=True, fonte="reuters"))

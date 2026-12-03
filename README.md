@@ -36,3 +36,22 @@ traz até 20 registros já coletados, mais `pending` quando ainda não há foto.
 `GET /images/<hash_url>` devolve o JPEG do catálogo com o mesmo token.
 Configure o token também no serviço web do euajournal. Não exponha o token
 em variáveis `NEXT_PUBLIC_*`.
+
+## Os quatro níveis da foto (03/12/2026)
+
+1. **Coletor no computador** de quem produz o dia, lendo a fila das pautas aprovadas.
+2. **O banco** (este catálogo), exato e de reserva.
+3. **Apify**, pago e raro, chamado pelo Claude na hora (`POST /apify`). O laço automático só com `APIFY_AUTOMATICO=1`.
+4. **Commons e bancos oficiais**, na plataforma.
+
+Quem decide a descida é o Claude, na tarefa da foto, lendo `GET /niveis?termo=`. Não há prazo.
+
+### Contrato do coletor (nível 1)
+
+Todas as chamadas com `Authorization: Bearer <token>` e `X-Coletor: <nome do computador>`.
+
+- `GET /fila`: as pautas pendentes. Chamar a cada 30 a 60 s; é também o sinal de vida (o coletor conta como online até 120 s depois da última chamada).
+- `POST /fila/estado` com `{"termo", "estado", "fotos", "motivo"}`. Estados: `coletando`, `ok`, `sem_resultado`, `captcha`, `bloqueado`, `erro`. Relatar `coletando` ao começar a pauta e o desfecho ao terminar.
+- `POST /upload` para cada foto (corpo JPG, cabeçalho `X-Registro` com o registro do catálogo em base64), como o `nutrir.py`.
+
+A plataforma enfileira com `POST /fila` `{"termos": [{"termo", "story_id"}]}` quando o plano do dia é aprovado.
