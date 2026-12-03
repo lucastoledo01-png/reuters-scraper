@@ -26,3 +26,13 @@ python reuters_scraper.py --images --resolver-captcha
 
 Configurações (limites, pausas, HD, filtros) ficam no topo de `reuters_images.py`.
 Respeite os termos de uso da Reuters; as imagens são protegidas por direitos autorais.
+
+## API interna do acervo
+
+Defina `ACERVO_API_TOKEN` no serviço para abrir a API na porta 80. `POST /search`
+recebe `{"query":"pauta aprovada","exclude":["hash_url"]}` com
+`Authorization: Bearer <token>`. A pauta entra em `queries.txt` e a resposta
+traz até 20 registros já coletados, mais `pending` quando ainda não há foto.
+`GET /images/<hash_url>` devolve o JPEG do catálogo com o mesmo token.
+Configure o token também no serviço web do euajournal. Não exponha o token
+em variáveis `NEXT_PUBLIC_*`.

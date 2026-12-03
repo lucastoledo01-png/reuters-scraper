@@ -4,9 +4,11 @@ import asyncio
 import os
 import shutil
 import time
+import threading
 from pathlib import Path
 
 from reuters_images import run_images
+from acervo_api import criar_servidor
 
 
 def main() -> None:
@@ -20,6 +22,13 @@ def main() -> None:
     if not arquivo.exists():
         shutil.copyfile(Path(__file__).with_name("queries.txt"), arquivo)
         print(f"[worker] queries.txt inicial criado em {arquivo}", flush=True)
+    token = os.environ.get("ACERVO_API_TOKEN", "")
+    if token:
+        servidor = criar_servidor(raiz, token, int(os.environ.get("ACERVO_API_PORT", "80")))
+        threading.Thread(target=servidor.serve_forever, daemon=True).start()
+        print("[worker] API interna ativa", flush=True)
+    else:
+        print("[worker] API desativada: ACERVO_API_TOKEN ausente", flush=True)
     print(f"[worker] acervo={raiz} intervalo={intervalo}s", flush=True)
     while True:
         try:
