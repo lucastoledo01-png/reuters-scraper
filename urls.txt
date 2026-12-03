@@ -1,0 +1,4 @@
+# Uma URL por linha. Linhas iniciadas com # são ignoradas.
+# Misture livremente reuters.com e reutersconnect.com — a fonte é detectada automaticamente.
+https://www.reuters.com/world/
+# https://www.reutersconnect.com/item/...

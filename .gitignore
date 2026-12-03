@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+# sessão do navegador (cookies/tokens) — NUNCA versionar
+reuters_session/
+.downloads_tmp/
+output/
+.DS_Store
+._*

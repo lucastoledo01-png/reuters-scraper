@@ -1,0 +1,8 @@
+# Uma pauta por linha (termo de busca) OU uma URL direta de matéria/galeria do reuters.com.
+# Linhas com # são ignoradas. Cada pauta vira /Volumes/Lucas HD2/BIMG/reuter/<pauta_limpa>/
+# Dica: o reuters.com é em inglês — termos em inglês trazem mais resultados e passam
+# melhor no filtro de galerias (ex.: "Brazil election" em vez de "Eleições").
+Nvidia
+Formula 1
+Brazil election
+# https://www.reuters.com/pictures/<galeria>-2026-12-01/
