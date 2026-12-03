@@ -8,6 +8,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 from hmac import compare_digest
 
+import diagnostico
+
 
 def criar_servidor(raiz: Path, token: str, porta: int = 80) -> ThreadingHTTPServer:
     if not token:
@@ -39,7 +41,12 @@ def criar_servidor(raiz: Path, token: str, porta: int = 80) -> ThreadingHTTPServ
         def do_POST(self) -> None:
             if not self.autorizado():
                 return
-            if urlparse(self.path).path != "/search":
+            caminho_post = urlparse(self.path).path
+            if caminho_post == "/rede":
+                from teste_de_rede import testar_rede
+                self.json(200, {"resultados": testar_rede()})
+                return
+            if caminho_post != "/search":
                 self.send_error(404)
                 return
             try:
@@ -75,6 +82,21 @@ def criar_servidor(raiz: Path, token: str, porta: int = 80) -> ThreadingHTTPServ
             if not self.autorizado():
                 return
             caminho = urlparse(self.path).path
+            if caminho == "/status":
+                arquivo = raiz / "queries.txt"
+                catalogo = self.catalogo()
+                self.json(200, {
+                    "versao": diagnostico.VERSAO,
+                    "inicio": diagnostico.INICIO,
+                    "acervo": str(raiz),
+                    "queries": arquivo.read_text().splitlines()[-50:] if arquivo.exists() else [],
+                    "catalogo": {"total": len(catalogo),
+                                 "ultimas": [{k: r.get(k) for k in ("hash_url", "pauta", "titulo_materia", "data_coleta")}
+                                             for r in sorted(catalogo, key=lambda r: r.get("data_coleta") or "")[-10:]]},
+                    "rede": diagnostico.REDE,
+                    "log": diagnostico.ultimas_linhas(),
+                })
+                return
             if not caminho.startswith("/images/"):
                 self.send_error(404)
                 return
