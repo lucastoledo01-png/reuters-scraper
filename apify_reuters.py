@@ -14,15 +14,27 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
 
 from reuters_images import (
-    Candidata, Catalogo, PastaPauta, _credito_da_legenda, _gravar_json, _ler_json,
-    ler_queries, processar_candidata,
+    Candidata, Catalogo, PastaPauta, _ascii, _credito_da_legenda, _gravar_json, _ler_json,
+    ler_queries, palavras_pauta, processar_candidata,
 )
+
+
+def foto_e_da_pauta(pauta: str, legenda: str, titulo: str) -> bool:
+    """A busca da Reuters devolve matéria que cita o termo de passagem (03/12/2026:
+    "Formula 1" trouxe a foto do Make America Healthy Again). A foto só entra se a
+    LEGENDA dela, ou o título da matéria, trouxer todas as palavras da pauta."""
+    palavras = palavras_pauta(pauta)
+    if not palavras:
+        return True
+    texto = _ascii(f"{legenda} {titulo}").lower()
+    return all(re.search(rf"\b{re.escape(p)}", texto) for p in palavras)
 
 ACTOR = os.environ.get("APIFY_ACTOR") or "piotrv1001~reuters-news-scraper"
 ESTADO = "_apify.json"
@@ -81,6 +93,9 @@ async def run_apify(queries_file: Path, raiz: Path) -> int:
                 if not foto or not item.get("url"):
                     continue
                 legenda = item.get("thumbnailCaption") or ""
+                if not foto_e_da_pauta(pauta, legenda, item.get("title") or ""):
+                    print(f"    [FORA DA PAUTA] {(item.get('title') or '')[:80]}")
+                    continue
                 cand = Candidata(
                     fonte="reuters", url_imagem=foto, url_download=foto, url_materia=item["url"],
                     titulo_materia=item.get("title"), legenda=legenda,
