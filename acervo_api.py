@@ -10,6 +10,7 @@ from hmac import compare_digest
 
 import diagnostico
 from apify_reuters import foto_e_da_pauta
+from fila import Fila
 
 
 def criar_servidor(raiz: Path, token: str, porta: int = 80) -> ThreadingHTTPServer:
@@ -79,10 +80,97 @@ def criar_servidor(raiz: Path, token: str, porta: int = 80) -> ThreadingHTTPServ
             print(f"[upload] {nome} ({len(dados) / 1024:.0f} KB)", flush=True)
             self.json(200, {"ok": True, "duplicada": False, "caminho": registro.caminho_relativo})
 
+        def corpo_json(self, limite: int = 65536) -> dict | None:
+            try:
+                tamanho = int(self.headers.get("Content-Length", "0"))
+                if tamanho < 1 or tamanho > limite:
+                    raise ValueError("tamanho")
+                dados = json.loads(self.rfile.read(tamanho))
+                if not isinstance(dados, dict):
+                    raise ValueError("objeto")
+                return dados
+            except (ValueError, TypeError):
+                self.json(400, {"error": "pedido inválido"})
+                return None
+
+        def banco_do_termo(self, termo: str) -> dict:
+            """Nível 2: o que o banco já tem para o termo, exato e de reserva."""
+            catalogo = self.catalogo()
+            def bate(r):
+                return foto_e_da_pauta(termo, r.get("legenda_completa") or "", r.get("titulo_materia") or "")
+            exatas = [r for r in catalogo if r.get("pauta") == termo and bate(r)]
+            reserva = [r for r in catalogo if r.get("pauta") != termo and bate(r)]
+            todas = sorted(exatas + reserva, key=lambda r: r.get("data_coleta") or "", reverse=True)
+            return {"exatas": len(exatas), "reserva": len(reserva),
+                    "mais_recente": todas[0].get("data_coleta") if todas else None}
+
+        def rota_fila(self, metodo: str) -> None:
+            fila = Fila(raiz)
+            if metodo == "GET":
+                self.json(200, {"pendentes": fila.pendentes(self.headers.get("X-Coletor"))})
+                return
+            pedido = self.corpo_json()
+            if pedido is None:
+                return
+            termos = pedido.get("termos")
+            if not isinstance(termos, list) or not all(isinstance(t, dict) for t in termos):
+                self.json(400, {"error": "termos inválido"})
+                return
+            self.json(200, {"ok": True, "novos": fila.enfileirar(termos[:200])})
+
+        def rota_estado(self) -> None:
+            pedido = self.corpo_json()
+            if pedido is None:
+                return
+            termo = str(pedido.get("termo") or "").strip()
+            motivo = pedido.get("motivo")
+            if not termo or not Fila(raiz).relatar(termo, str(pedido.get("estado") or ""), int(pedido.get("fotos") or 0),
+                                                   str(motivo)[:500] if motivo else None, self.headers.get("X-Coletor")):
+                self.json(400, {"error": "termo ou estado inválido"})
+                return
+            self.json(200, {"ok": True})
+
+        def rota_niveis(self, termo: str) -> None:
+            from apify_reuters import ESTADO, _hoje
+            from reuters_images import _ler_json
+            estado = Fila(raiz).estado(termo)
+            apify = _ler_json(raiz / ESTADO, {"dia": "", "itens": 0})
+            gasto = apify.get("itens", 0) if apify.get("dia") == _hoje() else 0
+            teto = max(0, int(os.environ.get("APIFY_ITENS_POR_DIA") or "10"))
+            self.json(200, {
+                "termo": termo,
+                "nivel1_coletor": {**estado["coletor"], "pauta": estado.get("pauta")},
+                "nivel2_banco": self.banco_do_termo(termo),
+                "nivel3_apify": {"configurado": bool(os.environ.get("APIFY_TOKEN")), "gasto_hoje": gasto,
+                                 "teto": teto, "disponivel": bool(os.environ.get("APIFY_TOKEN")) and gasto < teto},
+            })
+
+        def rota_apify(self) -> None:
+            import asyncio
+            from apify_reuters import apify_sob_demanda
+            pedido = self.corpo_json()
+            if pedido is None:
+                return
+            termo = str(pedido.get("termo") or "").strip()
+            if not termo or len(termo) > 300 or "\n" in termo:
+                self.json(400, {"error": "termo inválido"})
+                return
+            resultado = asyncio.run(apify_sob_demanda(raiz, termo, int(pedido.get("quantos") or 3)))
+            self.json(200, resultado)
+
         def do_POST(self) -> None:
             if not self.autorizado():
                 return
             caminho_post = urlparse(self.path).path
+            if caminho_post == "/fila":
+                self.rota_fila("POST")
+                return
+            if caminho_post == "/fila/estado":
+                self.rota_estado()
+                return
+            if caminho_post == "/apify":
+                self.rota_apify()
+                return
             if caminho_post == "/rede":
                 from teste_de_rede import testar_rede
                 self.json(200, {"resultados": testar_rede()})
@@ -135,7 +223,19 @@ def criar_servidor(raiz: Path, token: str, porta: int = 80) -> ThreadingHTTPServ
         def do_GET(self) -> None:
             if not self.autorizado():
                 return
-            caminho = urlparse(self.path).path
+            url = urlparse(self.path)
+            caminho = url.path
+            if caminho == "/fila":
+                self.rota_fila("GET")
+                return
+            if caminho == "/niveis":
+                from urllib.parse import parse_qs
+                termo = (parse_qs(url.query).get("termo") or [""])[0].strip()
+                if not termo or len(termo) > 300:
+                    self.json(400, {"error": "termo inválido"})
+                    return
+                self.rota_niveis(termo)
+                return
             if caminho == "/status":
                 arquivo = raiz / "queries.txt"
                 catalogo = self.catalogo()

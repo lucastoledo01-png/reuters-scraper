@@ -12,7 +12,7 @@ import threading
 import time
 from collections import deque
 
-VERSAO = "apify-1"
+VERSAO = "quatro-niveis-1"
 INICIO = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 _LINHAS: deque[str] = deque(maxlen=600)
 _TRAVA = threading.Lock()

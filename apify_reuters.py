@@ -118,3 +118,51 @@ async def run_apify(queries_file: Path, raiz: Path) -> int:
             print(f"  ✔ {pasta.salvas_agora} foto(s) nova(s) de {len(itens)} matéria(s)")
     print(f"[apify] ciclo: {novas_total} foto(s) nova(s) | catálogo: {len(catalogo.registros)}")
     return novas_total
+
+
+async def apify_sob_demanda(raiz: Path, termo: str, quantos: int = 3) -> dict:
+    """Nível 3 dos quatro (03/12/2026): o Claude chama quando o coletor e o banco
+    falharam. Busca, grava no catálogo e devolve as fotos da pauta. Respeita o
+    teto diário de APIFY_ITENS_POR_DIA."""
+    token = os.environ.get("APIFY_TOKEN", "").strip()
+    if not token:
+        return {"ok": False, "motivo": "APIFY_TOKEN ausente no worker", "imagens": []}
+    por_dia = max(0, int(os.environ.get("APIFY_ITENS_POR_DIA") or "10"))
+    estado_path = raiz / ESTADO
+    estado = _ler_json(estado_path, {"dia": "", "itens": 0, "pautas": {}})
+    if estado.get("dia") != _hoje():
+        estado["dia"], estado["itens"] = _hoje(), 0
+    resta = por_dia - estado["itens"]
+    if resta <= 0:
+        return {"ok": False, "motivo": f"teto diário do Apify atingido ({por_dia} itens)", "imagens": []}
+    quantos = max(1, min(quantos, resta, 6))
+    try:
+        itens = await _buscar(token, termo, quantos)
+    except SemCredito as exc:
+        return {"ok": False, "motivo": f"Apify sem crédito: {exc}", "imagens": []}
+    if itens is None:
+        return {"ok": False, "motivo": "Apify falhou nesta chamada", "imagens": []}
+    estado["itens"] += len(itens)
+    estado["pautas"][termo] = {"quando": datetime.now(timezone.utc).isoformat(timespec="seconds"), "itens": len(itens)}
+    _gravar_json(estado_path, estado)
+    catalogo = Catalogo(raiz)
+    pasta = PastaPauta(raiz, termo)
+    hashes: list[str] = []
+    async with httpx.AsyncClient(follow_redirects=True, timeout=httpx.Timeout(60.0)) as cliente:
+        for item in itens:
+            foto = item.get("thumbnailUrl")
+            if not foto or not item.get("url"):
+                continue
+            legenda = item.get("thumbnailCaption") or ""
+            if not foto_e_da_pauta(termo, legenda, item.get("title") or ""):
+                continue
+            cand = Candidata(
+                fonte="reuters", url_imagem=foto, url_download=foto, url_materia=item["url"],
+                titulo_materia=item.get("title"), legenda=legenda,
+                credito=_credito_da_legenda(legenda) or "Reuters", tipo_pagina="materia",
+            )
+            await processar_candidata(cliente, pasta, catalogo, cand)
+            if catalogo.ja_baixada(cand.hash_url):
+                hashes.append(cand.hash_url)
+    registros = [r for r in Catalogo(raiz).registros if r.get("hash_url") in hashes]
+    return {"ok": True, "motivo": None, "gasto_hoje": estado["itens"], "teto": por_dia, "imagens": registros}
