@@ -85,6 +85,7 @@ _IGNORAR_URL = re.compile(
 _DATA_NO_FIM = re.compile(r"-20\d{2}-\d{2}-\d{2}/?$")
 _ID_ARC = re.compile(r"/([A-Z0-9]{20,32})\.(?:jpe?g|png|webp)", re.I)
 DDG_URL = "https://html.duckduckgo.com/html/"
+BING_NEWS_RSS = "https://www.bing.com/news/search"
 
 CAMPOS_CATALOGO = [  # ordem das colunas (as 9 primeiras são as pedidas)
     "caminho_relativo", "nome_arquivo", "pauta", "titulo_materia", "legenda_completa",
@@ -638,14 +639,50 @@ def normalizar_url_reuters(href: str) -> Optional[str]:
     return f"https://www.reuters.com{caminho}" if _DATA_NO_FIM.search(caminho) else None
 
 
+# A VPS não alcança o DuckDuckGo (ConnectTimeout medido em 03/12/2026 pela
+# rota /status); o Bing responde. Depois da primeira falha de rede o DDG sai da
+# rodada inteira, para não gastar um minuto de timeout por consulta.
+_DDG_FORA = False
+
+
+async def _bing_consulta(client: httpx.AsyncClient, consulta: str, limite: int) -> list[str]:
+    """Reserva do DDG: o RSS do Bing News. Não toca no reuters.com."""
+    try:
+        r = await client.get(BING_NEWS_RSS, params={"q": consulta, "format": "rss", "count": "50", "setmkt": "en-US"})
+    except httpx.HTTPError as exc:
+        print(f"  [bing] erro de rede: {exc.__class__.__name__}")
+        return []
+    if r.status_code != 200:
+        print(f"  [bing] HTTP {r.status_code}")
+        return []
+    urls: list[str] = []
+    for link in re.findall(r"<link>(.*?)</link>", r.text):
+        link = unescape(link)
+        alvo = parse_qs(urlparse(link).query).get("url", [link])[0]
+        url = normalizar_url_reuters(alvo)
+        if url and url not in urls:
+            urls.append(url)
+    return urls[:limite]
+
+
+async def _consulta(client: httpx.AsyncClient, consulta: str, limite: int) -> list[str]:
+    urls = [] if _DDG_FORA else await _ddg_consulta(client, consulta, limite)
+    if not urls:
+        urls = await _bing_consulta(client, consulta, limite)
+        print(f"  [bing] {len(urls)} URL(s) para: {consulta}")
+    return urls
+
+
 async def _ddg_consulta(client: httpx.AsyncClient, consulta: str, limite: int) -> list[str]:
+    global _DDG_FORA
     urls: list[str] = []
     dados = {"q": consulta}
     for _pagina in range(3):                               # até 3 páginas (~30 resultados)
         try:
             r = await client.post(DDG_URL, data=dados, headers={"Referer": "https://html.duckduckgo.com/"})
         except httpx.HTTPError as exc:
-            print(f"  [ddg] erro de rede: {exc.__class__.__name__}")
+            print(f"  [ddg] erro de rede: {exc.__class__.__name__} (DDG fora desta rodada, segue pelo Bing)")
+            _DDG_FORA = True
             break
         if r.status_code != 200 or "result__a" not in r.text:
             if "anomaly" in r.text.lower() or r.status_code in (202, 403, 429):
@@ -666,9 +703,9 @@ async def _ddg_consulta(client: httpx.AsyncClient, consulta: str, limite: int) -
 
 
 async def buscar_urls_pauta(client: httpx.AsyncClient, pauta: str) -> list[str]:
-    materias = await _ddg_consulta(client, f"site:reuters.com {pauta}", MAX_URLS_POR_PAUTA)
+    materias = await _consulta(client, f"site:reuters.com {pauta}", MAX_URLS_POR_PAUTA)
     await asyncio.sleep(random.uniform(*PAUSA_ENTRE_BUSCAS))
-    galerias = await _ddg_consulta(client, f"site:reuters.com/pictures/ {pauta}", MAX_URLS_POR_PAUTA)
+    galerias = await _consulta(client, f"site:reuters.com/pictures/ {pauta}", MAX_URLS_POR_PAUTA)
     urls: list[str] = []                                   # intercala matéria/galeria
     for i in range(max(len(materias), len(galerias))):
         for lista in (materias, galerias):
@@ -676,7 +713,7 @@ async def buscar_urls_pauta(client: httpx.AsyncClient, pauta: str) -> list[str]:
                 urls.append(lista[i])
     urls = urls[:MAX_URLS_POR_PAUTA]
     n_gal = sum("/pictures/" in u for u in urls)
-    print(f"  [ddg] {len(urls)} URL(s): {len(urls) - n_gal} matéria(s) + {n_gal} galeria(s)")
+    print(f"  [busca] {len(urls)} URL(s): {len(urls) - n_gal} matéria(s) + {n_gal} galeria(s)")
     return urls
 
 
