@@ -365,6 +365,11 @@ async def _rolar_pagina(page: Page) -> None:
         pass
 
 
+# Quanto o modo lista espera alguém resolver uma verificação, e quanto respira depois de pular.
+ESPERA_DO_CAPTCHA_S = 180
+PAUSA_DEPOIS_DO_CAPTCHA_S = 120
+
+
 async def abrir_pagina_chrome(page: Page, url: str, ao_captcha=None) -> Optional[str]:
     """Abre a URL na aba do Chrome, espera renderizacao e pausa se houver captcha."""
     try:
@@ -384,13 +389,25 @@ async def abrir_pagina_chrome(page: Page, url: str, ao_captcha=None) -> Optional
         if ao_captcha is not None:
             return await ao_captcha(page, problema)
         if tentativa == 0:
+            # Modo lista (04/12/2026): esperava ENTER para sempre, e a lista de 744
+            # pautas parou à 00:13 numa verificação que ninguém viu. Agora espera
+            # até 3 minutos alguém resolver na janela; sem isso, pula a matéria,
+            # respira 2 minutos para o site esfriar e segue a lista.
             rs._alerta(
                 f"VERIFICACAO NECESSARIA ({problema}) em {page.url}\n"
-                "  Resolva manualmente na janela do Chrome e pressione ENTER aqui."
+                f"  Resolva na janela do Chrome em até {ESPERA_DO_CAPTCHA_S // 60} minutos; sem isso a matéria é pulada."
             )
-            await asyncio.to_thread(input, ">>> ENTER apos resolver no Chrome... ")
-            await _pausa_humana(1.5, 2.5)
-            continue
+            limite = time.monotonic() + ESPERA_DO_CAPTCHA_S
+            while time.monotonic() < limite:
+                await asyncio.sleep(3)
+                html = await _conteudo_estavel(page)
+                if not _parece_bloqueio_ou_captcha(html, page.url, await page.title()):
+                    print("    [captcha] resolvido, seguindo")
+                    return html
+            print(f"    [captcha] ninguém resolveu em {ESPERA_DO_CAPTCHA_S // 60} min: pulo {url} e espero {PAUSA_DEPOIS_DO_CAPTCHA_S // 60} min")
+            LOG.info("captcha | pulada | %s", url)
+            await asyncio.sleep(PAUSA_DEPOIS_DO_CAPTCHA_S)
+            return None
         print(f"    [bloqueado] {problema} persistiu em {url}")
         return None
     return None
