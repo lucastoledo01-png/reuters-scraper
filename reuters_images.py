@@ -45,6 +45,7 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
 import reuters_scraper as rs
+from trava_arquivo import trava_exclusiva
 
 # ═════════════════════════════════════════════════════════════════════════════
 # CONFIGURAÇÃO
@@ -369,9 +370,7 @@ class Catalogo:
         # Dois escritores desde 03/12/2026: o ciclo do worker e a rota /upload, que
         # recebe as fotos coletadas no Mac. Cada um relê o disco sob trava antes
         # de gravar, senão o segundo apagaria o que o primeiro acabou de pôr.
-        import fcntl
-        with (self.raiz / ".catalogo.lock").open("a") as trava:
-            fcntl.flock(trava, fcntl.LOCK_EX)
+        with trava_exclusiva(self.raiz / ".catalogo.lock"):
             no_disco = _ler_json(self.json_path, [])
             conhecidos = {r.get("hash_url") for r in no_disco}
             self.registros = no_disco + [r for r in self.registros if r.get("hash_url") not in conhecidos]
@@ -379,7 +378,6 @@ class Catalogo:
             self.hashes = {r["hash_url"] for r in self.registros if r.get("hash_url")}
             self.sha1s = {r["sha1"] for r in self.registros if r.get("sha1")}
             self._salvar()
-            fcntl.flock(trava, fcntl.LOCK_UN)
 
     def _salvar(self) -> None:
         _gravar_json(self.json_path, self.registros)
@@ -395,19 +393,36 @@ class Progresso:
 
     def __init__(self, raiz: Path):
         self.path = raiz / PROGRESSO_JSON
+        self.trava_path = raiz / ".progresso.lock"
         self.dados = _ler_json(self.path, {"materias": {}})
 
     def concluida(self, url: str) -> bool:
         return self.dados["materias"].get(url, {}).get("completa", False)
 
     def marcar(self, url: str, pauta: str, completa: bool, novas: int, status: str = "ok") -> None:
-        ant = self.dados["materias"].get(url, {})
-        self.dados["materias"][url] = {
-            "pauta": pauta, "completa": completa, "status": status,
-            "imagens_novas": ant.get("imagens_novas", 0) + novas,
-            "data": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        }
-        _gravar_json(self.path, self.dados)
+        # Relê dentro da trava: duas cópias do coletor não apagam o trabalho uma da outra.
+        with trava_exclusiva(self.trava_path):
+            dados = _ler_json(self.path, {"materias": {}})
+            materias = dados.setdefault("materias", {})
+            ant = materias.get(url, {})
+            materias[url] = {
+                "pauta": pauta, "completa": completa, "status": status,
+                "imagens_novas": ant.get("imagens_novas", 0) + novas,
+                "data": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            }
+            _gravar_json(self.path, dados)
+            self.dados = dados
+
+    def esgotada_em(self, pauta: str) -> Optional[str]:
+        self.dados = _ler_json(self.path, {"materias": {}})
+        return self.dados.get("pautas_esgotadas", {}).get(pauta)
+
+    def marcar_esgotada(self, pauta: str, data: str) -> None:
+        with trava_exclusiva(self.trava_path):
+            dados = _ler_json(self.path, {"materias": {}})
+            dados.setdefault("pautas_esgotadas", {})[pauta] = data
+            _gravar_json(self.path, dados)
+            self.dados = dados
 
 
 def slug_pauta(pauta: str) -> str:
