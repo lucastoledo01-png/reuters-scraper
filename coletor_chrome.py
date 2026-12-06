@@ -444,8 +444,15 @@ def normalizar_texto(valor: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", valor.lower()) if not unicodedata.combining(c))
 
 
+_PALAVRAS_VAZIAS = {"the", "and", "of", "for", "new", "day", "eve", "de", "da", "do", "dos", "das"}
+
+
 def palavras_relevantes(termo: str) -> set[str]:
-    return {p for p in re.findall(r"[a-z0-9]+", normalizar_texto(termo)) if len(p) >= 4}
+    """As palavras do termo que identificam o link. Antes eram só as de 4 letras
+    ou mais, e "Xi Jinping" virava só "jinping", que a manchete da Reuters quase
+    nunca escreve ("Xi says..."): a pauta saía com zero matérias (06/12/2026)."""
+    palavras = re.findall(r"[a-z0-9]+", normalizar_texto(termo))
+    return {p for p in palavras if len(p) >= 2 and p not in _PALAVRAS_VAZIAS}
 
 
 async def _carregar_mais_resultados_ddg(page: Page, desejado: int, atuais: list[str], pauta: Optional[str] = None) -> list[str]:
@@ -472,10 +479,50 @@ async def _carregar_mais_resultados_ddg(page: Page, desejado: int, atuais: list[
     return urls
 
 
+BUSCA_DO_SITE = "https://www.reuters.com/site-search/?query={q}&sort=newest&offset={offset}"
+PAGINAS_DA_BUSCA_DO_SITE = 2
+
+
+async def _buscar_no_site_da_reuters(page: Page, pauta: str, limite: int, ao_captcha=None) -> list[str]:
+    """A busca da própria Reuters, da mais nova para a mais antiga (06/12/2026).
+
+    O DuckDuckGo com site:reuters.com devolvia poucas páginas, e nenhuma para
+    nomes grandes: Xi Jinping e Vitalik Buterin saíam com zero matérias; pela
+    busca do site, 19 e 6, sem captcha. Quem confere se a foto é da pauta
+    continua sendo a legenda, então aqui não há filtro de palavra.
+    """
+    urls: list[str] = []
+    for pagina in range(PAGINAS_DA_BUSCA_DO_SITE):
+        if len(urls) >= limite:
+            break
+        endereco = BUSCA_DO_SITE.format(q=quote(pauta).replace("%20", "+"), offset=pagina * 20)
+        html = await abrir_pagina_chrome(page, endereco, ao_captcha=ao_captcha)
+        if html is None:
+            break
+        try:
+            await page.wait_for_selector('a[href*="-20"]', timeout=7000)
+        except Exception:
+            pass
+        antes = len(urls)
+        for u in await _extrair_links_reuters_da_pagina(page, None):
+            if u not in urls:
+                urls.append(u)
+        if len(urls) == antes:
+            break
+        await _pausa_humana(1.5, 2.8)
+    return urls
+
+
 async def buscar_urls_chrome(page: Page, pauta: str, limite: int, modo_fila: bool = False, ao_captcha=None) -> list[str]:
     """Busca galerias (/pictures/) primeiro e depois materias da pauta usando o Chrome real."""
     galerias: list[str] = []
     materias: list[str] = []
+
+    for u in await _buscar_no_site_da_reuters(page, pauta, limite, ao_captcha=ao_captcha):
+        if "/pictures/" in u:
+            galerias.append(u)
+        else:
+            materias.append(u)
 
     for eh_galeria, consulta in (
         (True, f"site:reuters.com/pictures/ {pauta}"),
