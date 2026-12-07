@@ -890,6 +890,9 @@ class FilaRemota:
 async def coletar_fila(raiz: Path, cdp_url: Optional[str], perfil: Path, max_urls: Optional[int],
                        filtrar: bool, servidor: str, segredo: str, noticias: bool = True) -> None:
     fila = FilaRemota(servidor, segredo)
+    # O conector do Claude Desktop sabe que o coletor está aberto por este arquivo.
+    pid_path = raiz / noticias_reuters.PID
+    pid_path.write_text(str(os.getpid()))
     catalogo = Catalogo(raiz)
     progresso = Progresso(raiz)
     env_path, rec_path = raiz / "_enviadas.json", raiz / "_recusadas.json"
@@ -912,6 +915,8 @@ async def coletar_fila(raiz: Path, cdp_url: Optional[str], perfil: Path, max_url
                     # As notícias da Reuters (07/12/2026): ao começar e a cada 3 horas.
                     proximas_noticias = 0.0 if noticias else float("inf")
                     while True:
+                        if noticias and noticias_reuters.pedido_pendente(raiz):
+                            proximas_noticias = 0.0
                         if time.monotonic() >= proximas_noticias:
                             proximas_noticias = time.monotonic() + noticias_reuters.INTERVALO_S
                             try:
@@ -1051,6 +1056,10 @@ async def coletar_fila(raiz: Path, cdp_url: Optional[str], perfil: Path, max_url
                         print("[chrome] janela mantida para preservar a sessao; feche quando terminar.")
     finally:
         fila.fechar()
+        try:
+            pid_path.unlink()
+        except OSError:
+            pass
 
 
 async def coletar_com_chrome(
