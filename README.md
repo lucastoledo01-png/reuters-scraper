@@ -55,3 +55,7 @@ Todas as chamadas com `Authorization: Bearer <token>` e `X-Coletor: <nome do com
 - `POST /upload` para cada foto (corpo JPG, cabeçalho `X-Registro` com o registro do catálogo em base64), como o `nutrir.py`.
 
 A plataforma enfileira com `POST /fila` `{"termos": [{"termo", "story_id"}]}` quando o plano do dia é aprovado.
+
+### Notícias da Reuters (07/12/2026)
+
+No modo `--fila`, o coletor lê também as notícias da Reuters, ao começar e a cada 3 horas, antes das fotos: abre as seções de EUA, negócios e mercados, abre até 15 matérias do dia e manda título, resumo e texto em `POST /api/admin/acervo-worker/noticias` `{"itens": [{"url", "title", "summary", "published_at", "texto"}]}`. A plataforma grava como coletadas e a triagem do dia as lê com a Reuters entre as fontes prioritárias. `--sem-noticias` desliga. As matérias já enviadas ficam em `_noticias_enviadas.json` na pasta local. Código em `noticias_reuters.py`; teste com `python test_noticias_reuters.py`.
