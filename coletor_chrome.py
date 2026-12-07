@@ -203,6 +203,12 @@ def ler_pautas(pautas_cli: list[str], arquivo: Optional[Path]) -> list[tuple[str
             quente = True
         if not limpa:
             return
+        if "|" in limpa:
+            nome, *outros = [p.strip() for p in limpa.split("|")]
+            if not nome:
+                return
+            APELIDOS[nome.lower()] = [o for o in outros if o]
+            limpa = nome
         chave = limpa.lower()
         if chave in PAUTAS_QUENTES:
             quente = True
@@ -471,6 +477,51 @@ def palavras_relevantes(termo: str) -> set[str]:
     return {p for p in palavras if len(p) >= 2 and p not in _PALAVRAS_VAZIAS}
 
 
+# Outros nomes com que a Reuters escreve a pauta (07/12/2026). "Mercado Livre"
+# sai como "Mercado Libre" em toda legenda, e a pauta ficava com zero fotos. Na
+# lista de pautas, o apelido vem depois de uma barra: "Mercado Livre | Mercado Libre".
+APELIDOS_FIXOS: dict[str, list[str]] = {
+    "mercado livre": ["Mercado Libre"],
+}
+APELIDOS: dict[str, list[str]] = {}
+
+
+def nomes_da_pauta(pauta: str) -> list[str]:
+    """A pauta e os apelidos dela, sem repetir, a pauta primeiro."""
+    nomes = [pauta]
+    for extra in APELIDOS_FIXOS.get(normalizar_texto(pauta), []) + APELIDOS.get(pauta.lower(), []):
+        if extra and extra.lower() not in {n.lower() for n in nomes}:
+            nomes.append(extra)
+    return nomes
+
+
+def foto_e_da_pauta_ou_apelido(pauta: str, legenda: str, titulo: str) -> bool:
+    return any(foto_e_da_pauta(n, legenda, titulo) for n in nomes_da_pauta(pauta))
+
+
+def nota_do_titulo(url: str, nomes: list[str]) -> int:
+    """2 quando o endereço (que traz a manchete) tem o nome inteiro, 1 quando tem
+    parte dele, 0 quando não cita. Matéria com o nome na manchete quase sempre
+    abre com a foto da pessoa; a que só cita no corpo abre com outra coisa
+    (07/12/2026: as 5 matérias do Caiado abertas eram da Enel e de minerais)."""
+    termos = set(re.findall(r"[a-z0-9]+", normalizar_texto(url)))
+    melhor = 0
+    for nome in nomes:
+        palavras = palavras_relevantes(nome)
+        if not palavras:
+            continue
+        if palavras <= termos:
+            return 2
+        if any(len(p) >= 4 and p in termos for p in palavras):
+            melhor = 1
+    return melhor
+
+
+def ordenar_pelo_titulo(urls: list[str], nomes: list[str]) -> list[str]:
+    """Galeria primeiro, depois a matéria com o nome na manchete; a ordem da busca desempata."""
+    return sorted(urls, key=lambda u: ("/pictures/" not in u, -nota_do_titulo(u, nomes)))
+
+
 async def _carregar_mais_resultados_ddg(page: Page, desejado: int, atuais: list[str], pauta: Optional[str] = None) -> list[str]:
     """Tenta carregar mais resultados no DuckDuckGo clicando em More results."""
     urls = list(atuais)
@@ -496,7 +547,7 @@ async def _carregar_mais_resultados_ddg(page: Page, desejado: int, atuais: list[
 
 
 BUSCA_DO_SITE = "https://www.reuters.com/site-search/?query={q}&sort=newest&offset={offset}"
-PAGINAS_DA_BUSCA_DO_SITE = 2
+PAGINAS_DA_BUSCA_DO_SITE = 3
 
 
 async def _buscar_no_site_da_reuters(page: Page, pauta: str, limite: int, ao_captcha=None) -> list[str]:
@@ -534,11 +585,14 @@ async def buscar_urls_chrome(page: Page, pauta: str, limite: int, modo_fila: boo
     galerias: list[str] = []
     materias: list[str] = []
 
-    for u in await _buscar_no_site_da_reuters(page, pauta, limite, ao_captcha=ao_captcha):
-        if "/pictures/" in u:
-            galerias.append(u)
-        else:
-            materias.append(u)
+    nomes = nomes_da_pauta(pauta)
+    for nome in nomes:
+        for u in await _buscar_no_site_da_reuters(page, nome, limite, ao_captcha=ao_captcha):
+            if "/pictures/" in u:
+                if u not in galerias:
+                    galerias.append(u)
+            elif u not in materias:
+                materias.append(u)
 
     for eh_galeria, consulta in (
         (True, f"site:reuters.com/pictures/ {pauta}"),
@@ -563,7 +617,7 @@ async def buscar_urls_chrome(page: Page, pauta: str, limite: int, modo_fila: boo
                 materias.append(u)
         await _pausa_humana(1.5, 2.8)
 
-    resultado = (galerias + materias)[:limite]
+    resultado = ordenar_pelo_titulo(galerias + materias, nomes)[:limite]
     n_gal = sum("/pictures/" in u for u in resultado)
     print(f"  [chrome busca] {len(resultado)} URL(s): {n_gal} galeria(s) + {len(resultado) - n_gal} materia(s)")
     return resultado
@@ -644,7 +698,7 @@ def enviar_registro(
     nome = reg.get("nome_arquivo") or hash_url
     if not hash_url or hash_url in enviadas or hash_url in recusadas:
         return "ja_processada"
-    if filtrar and not foto_e_da_pauta(
+    if filtrar and not foto_e_da_pauta_ou_apelido(
         reg.get("pauta") or "",
         reg.get("legenda_completa") or "",
         reg.get("titulo_materia") or "",
@@ -891,8 +945,10 @@ async def coletar_fila(raiz: Path, cdp_url: Optional[str], perfil: Path, max_url
                                 if ja_existentes >= QUOTA_NORMAL_IMAGENS:
                                     estado, fotos = "ok", ja_existentes
                                 else:
-                                    urls = await buscar_urls_chrome(page, termo, max_urls or QUOTA_NORMAL_URLS,
+                                    limite_fila = max_urls or QUOTA_NORMAL_URLS
+                                    urls = await buscar_urls_chrome(page, termo, limite_fila * 3,
                                                                    modo_fila=True, ao_captcha=ao_captcha)
+                                    urls = [u for u in urls if not progresso.concluida(u)][:limite_fila]
                                     seguidos_sem_foto = 0
                                     houve_erro_pagina = False
                                     for url in urls:
@@ -924,7 +980,7 @@ async def coletar_fila(raiz: Path, cdp_url: Optional[str], perfil: Path, max_url
                                                     break
                                                 if catalogo.ja_baixada(cand.hash_url):
                                                     continue
-                                                if filtrar and not foto_e_da_pauta(termo, cand.legenda or "", cand.titulo_materia or ""):
+                                                if filtrar and not foto_e_da_pauta_ou_apelido(termo, cand.legenda or "", cand.titulo_materia or ""):
                                                     continue
                                                 if not cand.url_download:
                                                     continue
@@ -1047,7 +1103,9 @@ async def coletar_com_chrome(
                     urls = [normalizar_url_reuters(pauta) or pauta]
                 else:
                     try:
-                        urls = await buscar_urls_chrome(page, pauta, alvo_urls)
+                        # Pede o triplo e corta depois de tirar as já abertas (07/12/2026):
+                        # o Caiado achou 11, 6 já tinham sido abertas e sobraram só 5.
+                        urls = await buscar_urls_chrome(page, pauta, alvo_urls * 3)
                     except Exception as exc:
                         registrar_erro(pauta, exc)
                         print(f"  [erro] busca de {pauta}: {exc}")
@@ -1055,7 +1113,7 @@ async def coletar_com_chrome(
                 if not urls and (page.is_closed() or not browser.is_connected()):
                     print(f"  [chrome] a busca de {pauta} caiu com o Chrome fechado; nao marco como esgotada")
                     continue
-                pendentes = [u for u in urls if not progresso.concluida(u)]
+                pendentes = [u for u in urls if not progresso.concluida(u)][:alvo_urls]
                 if len(pendentes) < len(urls):
                     print(f"  [progresso] {len(urls) - len(pendentes)} URL(s) ja processada(s) antes")
 
@@ -1089,7 +1147,7 @@ async def coletar_com_chrome(
                             if catalogo.ja_baixada(cand.hash_url):
                                 print(f"    [ja no catalogo] {cand.hash_url}")
                                 continue
-                            if filtrar and not foto_e_da_pauta(pauta, cand.legenda or "", cand.titulo_materia or ""):
+                            if filtrar and not foto_e_da_pauta_ou_apelido(pauta, cand.legenda or "", cand.titulo_materia or ""):
                                 continue
                             if not cand.url_download:
                                 continue
