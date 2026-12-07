@@ -34,6 +34,28 @@ DATA_NO_CAMINHO = re.compile(r"-(\d{4})-(\d{2})-(\d{2})/?$")
 
 AbrirPagina = Callable[..., Awaitable[Optional[str]]]
 
+# Arquivos na pasta local que o conector do Claude Desktop lê e escreve.
+PEDIDO = "_ler_noticias_agora"
+ESTADO = "_noticias_estado.json"
+PID = "_coletor_fila.pid"
+
+
+def gravar_estado(raiz: Path, **campos) -> None:
+    campos["quando"] = datetime.now(timezone.utc).isoformat()
+    (raiz / ESTADO).write_text(json.dumps(campos, ensure_ascii=False))
+
+
+def pedido_pendente(raiz: Path) -> bool:
+    """O conector pediu uma leitura agora; o pedido é consumido aqui."""
+    arquivo = raiz / PEDIDO
+    if not arquivo.exists():
+        return False
+    try:
+        arquivo.unlink()
+    except OSError:
+        pass
+    return True
+
 
 def _data_do_link(url: str) -> Optional[datetime]:
     m = DATA_NO_CAMINHO.search(url.split("?")[0])
@@ -95,17 +117,33 @@ async def _materia(page) -> dict:
 
 async def coletar_noticias(page, abrir: AbrirPagina, raiz: Path, servidor: str, segredo: str) -> int:
     """Lê as seções, abre as matérias novas e envia. Devolve quantas o servidor gravou."""
+    gravar_estado(raiz, estado="lendo")
+    try:
+        gravadas, enviadas_agora = await _coletar(page, abrir, raiz, servidor, segredo)
+    except Exception as exc:
+        gravar_estado(raiz, estado="erro", motivo=f"{type(exc).__name__}: {exc}"[:300])
+        raise
+    gravar_estado(raiz, estado="pronto", enviadas=enviadas_agora, gravadas=gravadas)
+    return gravadas
+
+
+async def _coletar(page, abrir: AbrirPagina, raiz: Path, servidor: str, segredo: str) -> tuple[int, int]:
     estado = raiz / "_noticias_enviadas.json"
     enviadas = _carregar(estado)
-    candidatas: list[str] = []
+    por_secao: list[list[str]] = []
+    vistas: set[str] = set(enviadas)
     for secao in SECOES:
         html = await abrir(page, secao)
         if html is None:
             print(f"[noticias] não abriu {secao}")
             continue
-        for u in links_do_dia(await _links_da_pagina(page)):
-            if u not in enviadas and u not in candidatas:
-                candidatas.append(u)
+        novas = [u for u in links_do_dia(await _links_da_pagina(page)) if u not in vistas]
+        vistas.update(novas)
+        por_secao.append(novas)
+    # Uma de cada seção por vez, para EUA não ocupar as 15 vagas sozinha.
+    candidatas: list[str] = []
+    for i in range(max((len(l) for l in por_secao), default=0)):
+        candidatas.extend(l[i] for l in por_secao if i < len(l))
 
     itens: list[dict] = []
     for url in candidatas[:MAX_MATERIAS]:
@@ -123,9 +161,10 @@ async def coletar_noticias(page, abrir: AbrirPagina, raiz: Path, servidor: str, 
 
     if not itens:
         print("[noticias] nada novo na Reuters")
-        return 0
+        return 0, 0
 
-    with httpx.Client(timeout=httpx.Timeout(60.0, connect=15.0)) as client:
+    # O servidor confere a janela de 45 dias antes de gravar e leva um minuto ou mais.
+    with httpx.Client(timeout=httpx.Timeout(180.0, connect=15.0)) as client:
         resp = client.post(
             f"{servidor.rstrip('/')}/api/admin/acervo-worker/noticias",
             headers={"Authorization": f"Bearer {segredo}", "X-Coletor": socket.gethostname()},
@@ -137,4 +176,4 @@ async def coletar_noticias(page, abrir: AbrirPagina, raiz: Path, servidor: str, 
         enviadas.add(it["url"])
     _salvar(estado, enviadas)
     print(f"[noticias] enviadas {len(itens)}, gravadas {corpo.get('gravadas')}, já existiam {corpo.get('ja_existiam')}, recusadas {len(corpo.get('recusadas') or [])}")
-    return int(corpo.get("gravadas") or 0)
+    return int(corpo.get("gravadas") or 0), len(itens)
