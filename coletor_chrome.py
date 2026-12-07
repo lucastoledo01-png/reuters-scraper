@@ -55,6 +55,7 @@ from reuters_images import (
     processar_candidata,
 )
 import reuters_scraper as rs
+import noticias_reuters
 
 print = functools.partial(print, flush=True)
 
@@ -887,7 +888,7 @@ class FilaRemota:
 
 
 async def coletar_fila(raiz: Path, cdp_url: Optional[str], perfil: Path, max_urls: Optional[int],
-                       filtrar: bool, servidor: str, segredo: str) -> None:
+                       filtrar: bool, servidor: str, segredo: str, noticias: bool = True) -> None:
     fila = FilaRemota(servidor, segredo)
     catalogo = Catalogo(raiz)
     progresso = Progresso(raiz)
@@ -908,7 +909,17 @@ async def coletar_fila(raiz: Path, cdp_url: Optional[str], perfil: Path, max_url
                     paginas_abertas = 0
                     # O que ESTE coletor acabou de fazer não volta pela regra da pauta largada.
                     feitas_agora: dict[str, float] = {}
+                    # As notícias da Reuters (07/12/2026): ao começar e a cada 3 horas.
+                    proximas_noticias = 0.0 if noticias else float("inf")
                     while True:
+                        if time.monotonic() >= proximas_noticias:
+                            proximas_noticias = time.monotonic() + noticias_reuters.INTERVALO_S
+                            try:
+                                print("[noticias] lendo a Reuters")
+                                await noticias_reuters.coletar_noticias(page, abrir_pagina_chrome, raiz, servidor, segredo)
+                            except Exception as exc:
+                                registrar_erro("noticias", exc)
+                                print(f"[noticias] falhou, sigo com as fotos: {type(exc).__name__}: {exc}")
                         pendentes = [p for p in fila.proximas()
                                      if time.monotonic() - feitas_agora.get(p["termo"], -1e9) > COLETANDO_LARGADA_MIN * 60 * 2]
                         if not pendentes:
@@ -1202,6 +1213,7 @@ def main() -> None:
     ap.add_argument("--max-imagens", type=int, default=None, help="Meta fixa de fotos por pauta (sobrepoe temperatura).")
     ap.add_argument("--max-imagens-quentes", type=int, default=QUOTA_QUENTE_IMAGENS, help="Meta de fotos para pautas em alta (padrao: 25).")
     ap.add_argument("--so-local", action="store_true", help="Salva apenas na pasta local sem enviar ao servidor.")
+    ap.add_argument("--sem-noticias", action="store_true", help="No modo fila, não lê as notícias da Reuters.")
     ap.add_argument("--so-enviar", action="store_true", help="Nao abre o navegador; apenas envia fotos pendentes.")
     ap.add_argument("--sem-filtro", action="store_true", help="Nao exige todas as palavras da pauta na legenda/titulo.")
     ap.add_argument("--servidor", default=SERVIDOR_PADRAO)
@@ -1232,7 +1244,8 @@ def main() -> None:
     if args.fila:
         assert segredo is not None
         try:
-            asyncio.run(coletar_fila(raiz, args.cdp_url, perfil, args.max_urls, filtrar, args.servidor, segredo))
+            asyncio.run(coletar_fila(raiz, args.cdp_url, perfil, args.max_urls, filtrar, args.servidor, segredo,
+                                        noticias=not args.sem_noticias))
         except KeyboardInterrupt:
             print("[fila] interrompido pelo usuario")
         return
