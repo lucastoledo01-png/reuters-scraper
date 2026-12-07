@@ -1011,6 +1011,20 @@ async def coletar_com_chrome(
                     print(f"  [pauta esgotada] pulando {pauta} por 3 dias")
                     continue
 
+                # Aba ou Chrome fechado (06/12/2026): a rodada seguia, cada busca
+                # falhava na hora com TargetClosedError, voltava vazia, e as 57
+                # pautas restantes eram marcadas "esgotadas por 3 dias" em 1 minuto.
+                if page.is_closed():
+                    if not browser.is_connected():
+                        print("\n[chrome] o Chrome do coletor fechou. Parei aqui; abra o atalho de novo para continuar.")
+                        break
+                    try:
+                        page = await context.new_page()
+                        print("  [chrome] a aba do coletor tinha fechado; abri outra")
+                    except Exception as exc:
+                        print(f"\n[chrome] nao consegui abrir outra aba ({exc}). Parei aqui; abra o atalho de novo.")
+                        break
+
                 if pauta.startswith(("http://", "https://")):
                     urls = [normalizar_url_reuters(pauta) or pauta]
                 else:
@@ -1020,6 +1034,9 @@ async def coletar_com_chrome(
                         registrar_erro(pauta, exc)
                         print(f"  [erro] busca de {pauta}: {exc}")
                         continue
+                if not urls and (page.is_closed() or not browser.is_connected()):
+                    print(f"  [chrome] a busca de {pauta} caiu com o Chrome fechado; nao marco como esgotada")
+                    continue
                 pendentes = [u for u in urls if not progresso.concluida(u)]
                 if len(pendentes) < len(urls):
                     print(f"  [progresso] {len(urls) - len(pendentes)} URL(s) ja processada(s) antes")
