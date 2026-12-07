@@ -297,6 +297,22 @@ def encontrar_chrome() -> Optional[Path]:
     return None
 
 
+def garantir_uma_aba(cdp_url: str) -> None:
+    """Chrome aberto sem nenhuma janela recusa a conexao do Playwright
+    ("Browser context management is not supported"), e o coletor morria na
+    partida (06/12/2026). Antes de conectar, abre uma aba em branco se nao
+    houver nenhuma."""
+    base = cdp_url.rstrip("/")
+    try:
+        abas = httpx.get(f"{base}/json/list", timeout=5).json()
+        if not any(a.get("type") == "page" for a in abas):
+            httpx.put(f"{base}/json/new?about:blank", timeout=5)
+            time.sleep(1.5)
+            print("[chrome] o Chrome do coletor estava sem janela; abri uma aba")
+    except Exception as exc:
+        print(f"[chrome] nao consegui conferir as abas ({exc}); sigo assim mesmo")
+
+
 def garantir_chrome_cdp(cdp_url: Optional[str], perfil: Path) -> tuple[str, Optional[subprocess.Popen]]:
     """Conecta a Chrome CDP ja ativo ou abre o Google Chrome real em porta livre."""
     if cdp_url and _cdp_ativo(cdp_url):
@@ -828,6 +844,7 @@ async def coletar_fila(raiz: Path, cdp_url: Optional[str], perfil: Path, max_url
     fila.iniciar()
     try:
         cdp_ativo, proc = garantir_chrome_cdp(cdp_url, perfil)
+        garantir_uma_aba(cdp_ativo)
         with httpx.Client(timeout=httpx.Timeout(120.0, connect=20.0)) as upload_client:
             async with async_playwright() as p:
                 browser: Browser = await p.chromium.connect_over_cdp(cdp_ativo)
@@ -989,6 +1006,7 @@ async def coletar_com_chrome(
     recusadas = _carregar_set(rec_path)
 
     cdp_ativo, proc = garantir_chrome_cdp(cdp_url, perfil)
+    garantir_uma_aba(cdp_ativo)
     upload_client = httpx.Client(timeout=httpx.Timeout(120.0, connect=20.0)) if (servidor and segredo) else None
 
     async with async_playwright() as p:
