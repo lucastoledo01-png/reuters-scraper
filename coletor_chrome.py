@@ -931,6 +931,9 @@ async def coletar_fila(raiz: Path, cdp_url: Optional[str], perfil: Path, max_url
                             await asyncio.sleep(1)
                             continue
                         for item in pendentes:
+                            # O pedido de notícias do Claude passa na frente da fila de fotos (07/12/2026).
+                            if noticias and noticias_reuters.pedido_pendente(raiz):
+                                break
                             termo = item["termo"]
                             fila.retirar(termo)
                             feitas_agora[termo] = time.monotonic()
