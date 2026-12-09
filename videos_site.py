@@ -28,7 +28,11 @@ PAGINAS = {
     # A Bloomberg costura a propaganda no HLS do Google DAI (dai.google.com),
     # mas o player pede antes o ORIGINAL, sem propaganda, no CDN dela
     # (bbgvod-...akamaized.net/.../index.m3u8). É esse que vai (09/12/2026).
-    "bloomberg": ["https://www.bloomberg.com/video"],
+    # Desligada por decisão do dono (09/12/2026): o vídeo da Bloomberg é TV de
+    # estúdio, quase sempre analista que o público não conhece. A Bloomberg
+    # continua como fonte de PAUTA. O código do original sem propaganda fica
+    # para religar.
+    # "bloomberg": ["https://www.bloomberg.com/video"],
 }
 ORIGINAL_BLOOMBERG = re.compile(r"https://bbgvod[^\s\"']*?akamaized\.net/[^\s\"']*?\.m3u8")
 MAX_POR_SITE = 25  # 09/12/2026: 80% do dia é Reel de vídeo; 10 por dia rendia uns 4 na linha
