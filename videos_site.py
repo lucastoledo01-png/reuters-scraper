@@ -1,4 +1,4 @@
-"""Os vídeos da Reuters e da Bloomberg para os Reels do eua.journal (09/12/2026).
+"""Os vídeos da Reuters e da C-SPAN para os Reels do eua.journal (09/12/2026).
 
 Decisão do dono: o vídeo vem do site, junto com o texto que o acompanha, e o
 YouTube vira reserva. O servidor não abre esses sites; o Chrome de quem produz
@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Optional
 
 import httpx
+
+import cspan
 from urllib.parse import urljoin
 
 PAGINAS = {
@@ -33,6 +35,10 @@ PAGINAS = {
     # continua como fonte de PAUTA. O código do original sem propaganda fica
     # para religar.
     # "bloomberg": ["https://www.bloomberg.com/video"],
+    # C-SPAN (09/12/2026, decisão do dono): os clips curtos do dia, de
+    # coletivas, discursos e audiências. O vídeo é baixado pelo Chrome e sobe
+    # como arquivo (`cspan.py`).
+    "cspan": ["https://www.c-span.org/"],
 }
 ORIGINAL_BLOOMBERG = re.compile(r"https://bbgvod[^\s\"']*?akamaized\.net/[^\s\"']*?\.m3u8")
 MAX_POR_SITE = 25  # 09/12/2026: 80% do dia é Reel de vídeo; 10 por dia rendia uns 4 na linha
@@ -68,6 +74,11 @@ def videos_do_dia(site: str, urls: list[str], agora: Optional[datetime] = None) 
         if site == "reuters" and not ID_REUTERS.search(limpo):
             continue
         if site == "bloomberg" and not DATA_BLOOMBERG.search(limpo):
+            continue
+        if site == "cspan":
+            # O endereço do clip não tem data: ela é conferida na página (`uploadDate`).
+            if cspan.ID_DO_CLIP.match(limpo) and limpo not in saida:
+                saida.append(cspan.ID_DO_CLIP.match(limpo).group(0))
             continue
         d = _data_do_link(limpo)
         if d and d.date() >= desde and limpo not in saida:
@@ -166,6 +177,8 @@ async def _dados_da_pagina(page) -> dict:
                     const j = JSON.parse(s.textContent);
                     const lista = Array.isArray(j) ? j : (j['@graph'] || [j]);
                     for (const x of lista) if (x && x['@type'] === 'VideoObject') { video = x; break; }
+                    // A C-SPAN guarda o vídeo numa chave "video", sem @type.
+                    if (!video && j && j.video && (j.video.contentUrl || j.video.uploadDate)) video = j.video;
                 } catch (e) {}
                 if (video) break;
             }
@@ -232,6 +245,58 @@ def _escolher_video(site: str, dados: dict, midia: list[str]) -> Optional[str]:
     return next((u for u in midia if "master" in u and ".m3u8" in u), None) or next((u for u in midia if ".m3u8" in u or ".mp4" in u), None)
 
 
+def _do_dia(publicado: str, agora: Optional[datetime] = None) -> bool:
+    try:
+        d = datetime.fromisoformat(publicado.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    agora = agora or datetime.now(timezone.utc)
+    return d >= agora - timedelta(hours=36)
+
+
+async def _item_da_cspan(page, url: str, dados: dict, servidor: str, segredo: str) -> Optional[dict]:
+    """Baixa o clip pelo Chrome, sobe o arquivo e devolve o item para /videos."""
+    titulo = dados.get("titulo", "")
+    if not _do_dia(dados.get("publicado_em", "")):
+        print(f"  [videos] cspan: fora das últimas 36 h: {titulo[:70]!r}")
+        return None
+    mestre = dados.get("conteudo") or ""
+    if not (mestre.startswith("https://") and ".m3u8" in mestre):
+        print(f"  [videos] cspan: sem endereço de vídeo em {url}")
+        return None
+    try:
+        clip = await cspan.baixar_clip(page, mestre)
+    except Exception as e:
+        print(f"  [videos] cspan: não baixou {titulo[:60]!r} ({e})")
+        return None
+    arquivos = {"video": ("video.mp4", clip["video"], "video/mp4")}
+    if clip["audio"]:
+        arquivos["audio"] = ("audio.mp4", clip["audio"], "audio/mp4")
+    with httpx.Client(timeout=httpx.Timeout(300.0, connect=15.0)) as client:
+        r = client.post(
+            f"{servidor.rstrip('/')}/api/admin/acervo-worker/videos/arquivo",
+            headers={"Authorization": f"Bearer {segredo}", "X-Coletor": socket.gethostname()},
+            data={"chave": f"cspan-{cspan.id_do_clip(url)}"},
+            files=arquivos,
+        )
+    corpo = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+    if not corpo.get("ok"):
+        print(f"  [videos] cspan: a plataforma recusou o arquivo de {titulo[:60]!r} ({r.status_code} {corpo.get('motivo')})")
+        return None
+    print(f"  [videos] cspan: {titulo[:80]!r} ({clip['segundos']} s, {clip['altura']}p, legenda {'sim' if clip['legenda'] else 'não'})")
+    return {
+        "site": "cspan",
+        "url": url,
+        "titulo": titulo,
+        "descricao": dados.get("descricao", ""),
+        "publicado_em": dados.get("publicado_em", ""),
+        "video_url": corpo["video_url"],
+        "legenda_texto": clip["legenda"],
+        "transcricao": "",
+        "segundos": corpo.get("segundos") or clip["segundos"],
+    }
+
+
 async def coletar_videos(page, abrir, raiz: Path, servidor: str, segredo: str) -> int:
     """Lê a página de vídeos de cada site, abre os do dia e envia. Devolve quantos o servidor gravou."""
     estado = raiz / ENVIADOS
@@ -250,6 +315,11 @@ async def coletar_videos(page, abrir, raiz: Path, servidor: str, segredo: str) -
             await asyncio.sleep(random.uniform(*PAUSA))
             dados, midia = await _abrir_video(page, abrir, url)
             if not dados:
+                continue
+            if site == "cspan":
+                item = await _item_da_cspan(page, url, dados, servidor, segredo)
+                if item:
+                    itens.append(item)
                 continue
             video = _escolher_video(site, dados, midia)
             if not video:
