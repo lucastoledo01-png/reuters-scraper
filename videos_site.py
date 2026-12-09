@@ -29,7 +29,7 @@ PAGINAS = {
     # limpo. O site abre e a lista sai; só o vídeo não.
     # "bloomberg": ["https://www.bloomberg.com/video"],
 }
-MAX_POR_SITE = 10
+MAX_POR_SITE = 25  # 09/12/2026: 80% do dia é Reel de vídeo; 10 por dia rendia uns 4 na linha
 PAUSA = (4.0, 8.0)
 ENVIADOS = "_videos_enviados.json"
 ID_REUTERS = re.compile(r"/video/watch/(idRW\d{4}(\d{2})(\d{2})(\d{4})RP\d)")
