@@ -53,3 +53,19 @@ assert vtt.startswith("WEBVTT\n\n1\n00:00:03.289") and "second part" in vtt and 
 assert v._do_dia("2026-12-09T13:05:22-05:00", v.datetime(2026, 12, 10, 12, tzinfo=v.timezone.utc))
 assert not v._do_dia("2026-12-07T13:05:22-05:00", v.datetime(2026, 12, 10, 12, tzinfo=v.timezone.utc))
 print("ok cspan")
+
+import ap_cnbc
+hrefs = [
+    "https://apnews.com/video/melania-trump-visits-young-patients-at-childrens-hospital-for-annual-holiday-tradition-3c7584d62fca4c7ca84f0ea3768cdf83",
+    "https://apnews.com/article/x-123",
+    "https://www.cnbc.com/video/2026/12/09/uber-ceo-dara-khosrowshahi-details-new-robotaxi-in-partnership-with-rivian.html",
+    "https://www.cnbc.com/video/2026/11/01/old.html",
+]
+agora = v.datetime(2026, 12, 10, 1, tzinfo=v.timezone.utc)
+assert v.videos_do_dia("ap", hrefs, agora) == [hrefs[0]]
+assert v.videos_do_dia("cnbc", hrefs, agora) == [hrefs[2]]
+html = 'x "https:\\/\\/pdl-iphone-cnbc-com.akamaized.net\\/7\\/9c\\/1-uberceo_MBR_4500.mp4" "https://pdl-iphone-cnbc-com.akamaized.net/7/9c/1-uberceo_MBR_1200.mp4" "https://pdl-iphone-cnbc-com.akamaized.net/7/9c/1-uberceo_L.mp4"'
+assert ap_cnbc.video_da_cnbc(html, "") == "https://pdl-iphone-cnbc-com.akamaized.net/7/9c/1-uberceo_MBR_4500.mp4"
+assert ap_cnbc.video_da_cnbc("nada", "https://x/1_L.mp4") is None
+assert ap_cnbc.srt_para_vtt("1\n00:00:00,000 --> 00:00:04,215\nMelania Trump: I will read\n") == "WEBVTT\n\n1\n00:00:00.000 --> 00:00:04.215\nMelania Trump: I will read\n"
+print("ok ap cnbc")

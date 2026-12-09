@@ -66,3 +66,6 @@ Junto com as notícias, o coletor lê `reuters.com/video/`, abre os vídeos de h
 
 A C-SPAN entra ao lado da Reuters (09/12/2026): o coletor lê os clips da home da c-span.org (`/clip/...`, coletivas, discursos e audiências recortados pela própria C-SPAN), confere a data no JSON-LD da página (últimas 36 horas) e baixa vídeo, áudio e legenda pelo `fetch` da aba do Chrome, porque o CDN responde 403 de fora do player. Clip acima de 5 minutos fica de fora. Vídeo e áudio sobem em `POST /api/admin/acervo-worker/videos/arquivo` (a plataforma junta e guarda no Storage) e o item vai para `/videos` com a legenda em texto (`legenda_texto`). Código em `cspan.py`.
 
+AP e CNBC entram junto (09/12/2026): a AP é a segunda agência generalista e a CNBC traz tecnologia, CEOs e mercado. As duas servem vídeo em endereço público, que o worker baixa direto: na AP o manifesto do JW Player, com a legenda da API pública dele (SRT convertido para WebVTT, em `legenda_texto`); na CNBC o MP4 `_MBR_4500` (1080p), com o `.vtt` irmão quando ele tem fala. Código em `ap_cnbc.py`.
+
+
