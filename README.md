@@ -62,4 +62,4 @@ No modo `--fila`, o coletor lê também as notícias da Reuters, ao começar e a
 
 ### Vídeos da Reuters (09/12/2026)
 
-Junto com as notícias, o coletor lê `reuters.com/video/`, abre os vídeos de hoje e de ontem (até 10) e manda para `POST /api/admin/acervo-worker/videos` o endereço do HLS, a legenda com tempo (`ajo.prod.reuters.tv/v3/caption/en_US/<id>`) e a transcrição do JSON-LD. Eles entram nas sugestões de Reel na frente dos vídeos do YouTube, que viram reserva. A Bloomberg fica desligada até a propaganda costurada no começo do vídeo ser cortada. Código em `videos_site.py`; teste com `python test_videos_site.py`.
+Junto com as notícias, o coletor lê `reuters.com/video/`, abre os vídeos de hoje e de ontem (até 25) e manda para `POST /api/admin/acervo-worker/videos` o endereço do HLS, a legenda com tempo (`ajo.prod.reuters.tv/v3/caption/en_US/<id>`) e a transcrição do JSON-LD. Eles entram nas sugestões de Reel na frente dos vídeos do YouTube, que viram reserva. A Bloomberg fica desligada até a propaganda costurada no começo do vídeo ser cortada. Código em `videos_site.py`; teste com `python test_videos_site.py`.
