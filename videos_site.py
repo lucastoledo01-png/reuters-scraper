@@ -1,4 +1,4 @@
-"""Os vídeos da Reuters e da C-SPAN para os Reels do eua.journal (09/12/2026).
+"""Os vídeos da Reuters, C-SPAN, AP e CNBC para os Reels do eua.journal (09/12/2026).
 
 Decisão do dono: o vídeo vem do site, junto com o texto que o acompanha, e o
 YouTube vira reserva. O servidor não abre esses sites; o Chrome de quem produz
@@ -22,6 +22,7 @@ from typing import Optional
 
 import httpx
 
+import ap_cnbc
 import cspan
 from urllib.parse import urljoin
 
@@ -39,6 +40,10 @@ PAGINAS = {
     # coletivas, discursos e audiências. O vídeo é baixado pelo Chrome e sobe
     # como arquivo (`cspan.py`).
     "cspan": ["https://www.c-span.org/"],
+    # AP e CNBC (09/12/2026, decisão do dono): segunda agência generalista e
+    # tecnologia, CEOs e mercado. Vídeo em endereço público (`ap_cnbc.py`).
+    "ap": ["https://apnews.com/video"],
+    "cnbc": ["https://www.cnbc.com/video/"],
 }
 ORIGINAL_BLOOMBERG = re.compile(r"https://bbgvod[^\s\"']*?akamaized\.net/[^\s\"']*?\.m3u8")
 MAX_POR_SITE = 25  # 09/12/2026: 80% do dia é Reel de vídeo; 10 por dia rendia uns 4 na linha
@@ -74,6 +79,22 @@ def videos_do_dia(site: str, urls: list[str], agora: Optional[datetime] = None) 
         if site == "reuters" and not ID_REUTERS.search(limpo):
             continue
         if site == "bloomberg" and not DATA_BLOOMBERG.search(limpo):
+            continue
+        if site == "ap":
+            # O endereço da AP não tem data: ela é conferida na página (`uploadDate`).
+            m = ap_cnbc.LINK_AP.match(limpo)
+            if m and m.group(0) not in saida:
+                saida.append(m.group(0))
+            continue
+        if site == "cnbc":
+            m = ap_cnbc.LINK_CNBC.match(limpo)
+            if m and limpo not in saida:
+                try:
+                    d = datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)), tzinfo=timezone.utc)
+                except ValueError:
+                    continue
+                if d.date() >= desde:
+                    saida.append(limpo)
             continue
         if site == "cspan":
             # O endereço do clip não tem data: ela é conferida na página (`uploadDate`).
@@ -297,6 +318,38 @@ async def _item_da_cspan(page, url: str, dados: dict, servidor: str, segredo: st
     }
 
 
+async def _item_ap_cnbc(page, site: str, url: str, dados: dict) -> Optional[dict]:
+    """AP e CNBC: o vídeo tem endereço público; aqui só se acha o melhor e a legenda."""
+    titulo = dados.get("titulo", "")
+    if site == "ap" and not _do_dia(dados.get("publicado_em", "")):
+        return None
+    conteudo = dados.get("conteudo") or ""
+    if site == "ap":
+        video = conteudo if ap_cnbc.ID_JW.match(conteudo) else None
+        legenda_texto = ap_cnbc.legenda_da_ap(video) if video else ""
+        legenda_vtt = None
+    else:
+        video = ap_cnbc.video_da_cnbc(await page.content(), conteudo)
+        legenda_texto = ""
+        legenda_vtt = ap_cnbc.legenda_da_cnbc(video) if video else None
+    if not video:
+        print(f"  [videos] {site}: sem vídeo em qualidade de Reel em {url}")
+        return None
+    print(f"  [videos] {site}: {titulo[:80]!r} (legenda {'sim' if legenda_texto or legenda_vtt else 'não, o worker transcreve'})")
+    return {
+        "site": site,
+        "url": url,
+        "titulo": titulo,
+        "descricao": dados.get("descricao", ""),
+        "publicado_em": dados.get("publicado_em", ""),
+        "video_url": video,
+        "legenda_vtt": legenda_vtt,
+        "legenda_texto": legenda_texto,
+        "transcricao": dados.get("transcricao", ""),
+        "segundos": _segundos(dados.get("duracao", "")),
+    }
+
+
 async def coletar_videos(page, abrir, raiz: Path, servidor: str, segredo: str) -> int:
     """Lê a página de vídeos de cada site, abre os do dia e envia. Devolve quantos o servidor gravou."""
     estado = raiz / ENVIADOS
@@ -318,6 +371,11 @@ async def coletar_videos(page, abrir, raiz: Path, servidor: str, segredo: str) -
                 continue
             if site == "cspan":
                 item = await _item_da_cspan(page, url, dados, servidor, segredo)
+                if item:
+                    itens.append(item)
+                continue
+            if site in ("ap", "cnbc"):
+                item = await _item_ap_cnbc(page, site, url, dados)
                 if item:
                     itens.append(item)
                 continue
