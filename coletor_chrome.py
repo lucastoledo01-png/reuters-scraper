@@ -56,6 +56,7 @@ from reuters_images import (
 )
 import reuters_scraper as rs
 import noticias_reuters
+import videos_site
 
 print = functools.partial(print, flush=True)
 
@@ -925,6 +926,13 @@ async def coletar_fila(raiz: Path, cdp_url: Optional[str], perfil: Path, max_url
                             except Exception as exc:
                                 registrar_erro("noticias", exc)
                                 print(f"[noticias] falhou, sigo com as fotos: {type(exc).__name__}: {exc}")
+                            # Os vídeos do site (09/12/2026): junto com as notícias, antes das fotos.
+                            try:
+                                print("[videos] lendo os vídeos da Reuters e da Bloomberg")
+                                await videos_site.coletar_videos(page, abrir_pagina_chrome, raiz, servidor, segredo)
+                            except Exception as exc:
+                                registrar_erro("videos", exc)
+                                print(f"[videos] falhou, sigo com as fotos: {type(exc).__name__}: {exc}")
                         pendentes = [p for p in fila.proximas()
                                      if time.monotonic() - feitas_agora.get(p["termo"], -1e9) > COLETANDO_LARGADA_MIN * 60 * 2]
                         if not pendentes:

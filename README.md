@@ -59,3 +59,7 @@ A plataforma enfileira com `POST /fila` `{"termos": [{"termo", "story_id"}]}` qu
 ### Notícias da Reuters (07/12/2026)
 
 No modo `--fila`, o coletor lê também as notícias da Reuters, ao começar e a cada 3 horas, antes das fotos: abre as seções de EUA, negócios e mercados, abre até 15 matérias do dia e manda título, resumo e texto em `POST /api/admin/acervo-worker/noticias` `{"itens": [{"url", "title", "summary", "published_at", "texto"}]}`. A plataforma grava como coletadas e a triagem do dia as lê com a Reuters entre as fontes prioritárias. `--sem-noticias` desliga. As matérias já enviadas ficam em `_noticias_enviadas.json` na pasta local. Código em `noticias_reuters.py`; teste com `python test_noticias_reuters.py`.
+
+### Vídeos da Reuters (09/12/2026)
+
+Junto com as notícias, o coletor lê `reuters.com/video/`, abre os vídeos de hoje e de ontem (até 10) e manda para `POST /api/admin/acervo-worker/videos` o endereço do HLS, a legenda com tempo (`ajo.prod.reuters.tv/v3/caption/en_US/<id>`) e a transcrição do JSON-LD. Eles entram nas sugestões de Reel na frente dos vídeos do YouTube, que viram reserva. A Bloomberg fica desligada até a propaganda costurada no começo do vídeo ser cortada. Código em `videos_site.py`; teste com `python test_videos_site.py`.
