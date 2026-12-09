@@ -21,14 +21,16 @@ from pathlib import Path
 from typing import Optional
 
 import httpx
+from urllib.parse import urljoin
 
 PAGINAS = {
     "reuters": ["https://www.reuters.com/video/"],
-    # A Bloomberg entra quando a propaganda costurada no começo do vídeo (Google
-    # DAI, segmentos "dclk_video_ads") for cortada: hoje o HLS dela não baixa
-    # limpo. O site abre e a lista sai; só o vídeo não.
-    # "bloomberg": ["https://www.bloomberg.com/video"],
+    # A Bloomberg costura a propaganda no HLS do Google DAI (dai.google.com),
+    # mas o player pede antes o ORIGINAL, sem propaganda, no CDN dela
+    # (bbgvod-...akamaized.net/.../index.m3u8). É esse que vai (09/12/2026).
+    "bloomberg": ["https://www.bloomberg.com/video"],
 }
+ORIGINAL_BLOOMBERG = re.compile(r"https://bbgvod[^\s\"']*?akamaized\.net/[^\s\"']*?\.m3u8")
 MAX_POR_SITE = 25  # 09/12/2026: 80% do dia é Reel de vídeo; 10 por dia rendia uns 4 na linha
 PAUSA = (4.0, 8.0)
 ENVIADOS = "_videos_enviados.json"
@@ -72,6 +74,67 @@ def videos_do_dia(site: str, urls: list[str], agora: Optional[datetime] = None) 
 def legenda_da_reuters(m3u8: str) -> Optional[str]:
     m = PLAYLIST_REUTERS.search(m3u8 or "")
     return f"https://ajo.prod.reuters.tv/v3/caption/en_US/{m.group(1)}" if m else None
+
+
+def _baixar_texto(url: str) -> str:
+    with httpx.Client(timeout=httpx.Timeout(20.0, connect=10.0), follow_redirects=True) as c:
+        r = c.get(url)
+        r.raise_for_status()
+        return r.text
+
+
+def original_da_bloomberg(midia: list[str], baixar=None) -> tuple[Optional[str], Optional[str]]:
+    """
+    O vídeo da Bloomberg sem a propaganda, e a legenda dele (09/12/2026).
+
+    O player só pede o HLS do Google DAI, com a propaganda costurada no começo.
+    Na lista de pedaços desse HLS, o conteúdo vem do CDN da Bloomberg
+    (bbgvod-...) e a propaganda do Google (googlevideo). A pasta de um pedaço
+    do conteúdo tem o `index.m3u8` do original inteiro, que não expira com a
+    sessão do DAI. A legenda em inglês vem na faixa `tt-...m3u8` do mesmo
+    mestre; o pedaço vazio é o tempo da propaganda, e o outro é a do conteúdo,
+    com o tempo contado do começo do conteúdo.
+    """
+    baixar = baixar or _baixar_texto
+    mestre = next((u for u in midia if "dai.google.com" in u and u.endswith("master.m3u8")), None)
+    if not mestre:
+        return None, None
+    try:
+        texto = baixar(mestre)
+    except Exception:
+        return None, None
+    variantes = re.findall(r"BANDWIDTH=(\d+)[^\n]*\n(\S+)", texto)
+    vtt = None
+    m = re.search(r'TYPE=SUBTITLES,URI="([^"]+)"', texto)
+    if m:
+        try:
+            faixa_url = urljoin(mestre, m.group(1))
+            faixa = baixar(faixa_url)
+            pedacos = [l for l in faixa.splitlines() if l and not l.startswith("#") and "empty.vtt" not in l]
+            if pedacos:
+                vtt = urljoin(faixa_url, pedacos[-1])
+        except Exception:
+            vtt = None
+    for _, var in sorted(variantes, key=lambda x: -int(x[0])):
+        try:
+            lista = baixar(urljoin(mestre, var))
+        except Exception:
+            continue
+        pedaco = next((l for l in lista.splitlines() if "bbgvod" in l and not l.startswith("#")), None)
+        if pedaco:
+            return pedaco.rsplit("/", 1)[0] + "/index.m3u8", vtt
+    return None, vtt
+
+
+def _titulo_limpo(titulo: str) -> str:
+    """A Bloomberg põe "Watch " na frente e " - Bloomberg" no fim do título da página."""
+    return re.sub(r"\s*-\s*Bloomberg\s*$", "", re.sub(r"^Watch\s+", "", titulo or "")).strip()
+
+
+def _data_do_endereco(url: str) -> str:
+    """A Bloomberg não põe a data no JSON-LD do vídeo; ela vem no endereço."""
+    m = DATA_BLOOMBERG.search(url or "")
+    return f"{m.group(1)}-{m.group(2)}-{m.group(3)}T12:00:00Z" if m else ""
 
 
 def _segundos(iso: str) -> Optional[float]:
@@ -130,7 +193,17 @@ async def _abrir_video(page, abrir, url: str) -> tuple[Optional[dict], list[str]
         if html is None:
             return None, midia
         await page.wait_for_timeout(4000)
-        if not midia:
+        if "bloomberg.com" in url:
+            # O original sem propaganda só é pedido depois do play, e às vezes depois de 15 s.
+            try:
+                await page.click("video", timeout=3000)
+            except Exception:
+                pass
+            for _ in range(20):
+                if any(ORIGINAL_BLOOMBERG.match(u) or ("dai.google.com" in u and u.endswith("master.m3u8")) for u in midia):
+                    break
+                await page.wait_for_timeout(1000)
+        elif not midia:
             try:
                 await page.click("video", timeout=3000)
             except Exception:
@@ -142,6 +215,9 @@ async def _abrir_video(page, abrir, url: str) -> tuple[Optional[dict], list[str]
 
 
 def _escolher_video(site: str, dados: dict, midia: list[str]) -> Optional[str]:
+    if site == "bloomberg":
+        # Só o original do CDN: o HLS do DAI traz a propaganda costurada e o ffmpeg recusa.
+        return next((u for u in midia if ORIGINAL_BLOOMBERG.match(u)), None) or original_da_bloomberg(midia)[0]
     if site == "reuters":
         mestre = next((u for u in midia if PLAYLIST_REUTERS.search(u)), None)
         if mestre:
@@ -178,11 +254,11 @@ async def coletar_videos(page, abrir, raiz: Path, servidor: str, segredo: str) -
             itens.append({
                 "site": site,
                 "url": url,
-                "titulo": dados.get("titulo", ""),
+                "titulo": _titulo_limpo(dados.get("titulo", "")),
                 "descricao": dados.get("descricao", ""),
-                "publicado_em": dados.get("publicado_em", ""),
+                "publicado_em": dados.get("publicado_em", "") or _data_do_endereco(url),
                 "video_url": video,
-                "legenda_vtt": legenda_da_reuters(video) if site == "reuters" else None,
+                "legenda_vtt": legenda_da_reuters(video) if site == "reuters" else (original_da_bloomberg(midia)[1] if site == "bloomberg" else None),
                 "transcricao": dados.get("transcricao", ""),
                 "segundos": _segundos(dados.get("duracao", "")),
             })
