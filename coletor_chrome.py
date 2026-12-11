@@ -57,6 +57,7 @@ from reuters_images import (
 import reuters_scraper as rs
 import noticias_reuters
 import videos_site
+import youtube_coletor
 
 print = functools.partial(print, flush=True)
 
@@ -915,6 +916,7 @@ async def coletar_fila(raiz: Path, cdp_url: Optional[str], perfil: Path, max_url
                     feitas_agora: dict[str, float] = {}
                     # As notícias da Reuters (07/12/2026): ao começar e a cada 3 horas.
                     proximas_noticias = 0.0 if noticias else float("inf")
+                    proximo_youtube = 0.0
                     while True:
                         if noticias and noticias_reuters.pedido_pendente(raiz):
                             proximas_noticias = 0.0
@@ -933,6 +935,14 @@ async def coletar_fila(raiz: Path, cdp_url: Optional[str], perfil: Path, max_url
                             except Exception as exc:
                                 registrar_erro("videos", exc)
                                 print(f"[videos] falhou, sigo com as fotos: {type(exc).__name__}: {exc}")
+                        # Os vídeos do YouTube que a VPS não baixa (11/12/2026): a cada 3 minutos.
+                        if time.monotonic() >= proximo_youtube:
+                            proximo_youtube = time.monotonic() + 180
+                            try:
+                                await asyncio.to_thread(youtube_coletor.consertar_youtube, raiz, servidor, segredo)
+                            except Exception as exc:
+                                registrar_erro("youtube", exc)
+                                print(f"[youtube] falhou, sigo: {type(exc).__name__}: {exc}")
                         pendentes = [p for p in fila.proximas()
                                      if time.monotonic() - feitas_agora.get(p["termo"], -1e9) > COLETANDO_LARGADA_MIN * 60 * 2]
                         if not pendentes:
