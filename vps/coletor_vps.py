@@ -7,7 +7,7 @@ Chrome que cai derruba este processo, para o supervisor religar com a conexão
 nova em vez de girar em falso (foi o que parou o Mac em 16/12/2026).
 
 `COLETOR_FONTES` escolhe o que roda: reuters_fotos, reuters_noticias,
-reuters_videos, ap, cnbc, cspan. Sem reuters_fotos, a fila de fotos nem é
+reuters_videos, ap, cnbc, cspan, cnn. Sem reuters_fotos, a fila de fotos nem é
 consultada, e a plataforma não conta este coletor como ligado.
 """
 
@@ -28,12 +28,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import httpx
 from playwright.async_api import Error as PlaywrightError, async_playwright
 
+import cnn
 import coletor_chrome as cc
 import noticias_reuters
 import videos_site
 from fontes import FontePausada, Guarda, classificar, fonte_de, segundos_do_retry_after
 
-TODAS = ("reuters_fotos", "reuters_noticias", "reuters_videos", "ap", "cnbc", "cspan")
+TODAS = ("reuters_fotos", "reuters_noticias", "reuters_videos", "ap", "cnbc", "cspan", "cnn")
 INTERVALO_S = 3 * 3600
 ESPERAS_DE_REDE = (5, 15, 45)
 VIDEOS_POR_ABA, VIDEOS_POR_RODADA = 2, 12
@@ -325,7 +326,10 @@ async def rodar(raiz: Path, cdp: str, servidor: str, segredo: str, ligadas: set[
                 proxima[nome] = time.monotonic() + INTERVALO_S
                 inicio, n, erro = time.monotonic(), 0, None
                 try:
-                    if nome == "reuters_noticias":
+                    if nome == "cnn":
+                        # Sem Chrome: a CNN declara lista, arquivo e legenda (`cnn.py`).
+                        n = await asyncio.to_thread(cnn.coletar, raiz, servidor, segredo)
+                    elif nome == "reuters_noticias":
                         page = await abas.pegar(fonte)
                         n = await noticias_reuters.coletar_noticias(page, abrir_calado, raiz, servidor, segredo)
                     else:
