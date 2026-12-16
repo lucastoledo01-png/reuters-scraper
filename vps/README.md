@@ -21,3 +21,14 @@ captcha. Recusa da fonte para a fonte.
 
 Reverter: parar o serviço `coletor` no EasyPanel. Nenhum outro serviço depende
 dele, e o coletor do computador continua igual.
+
+## Resultado do primeiro teste, conexão direta (16/12/2026)
+
+| fonte | na VPS | no computador, mesmo contêiner |
+|---|---|---|
+| AP | abre, com o endereço do vídeo | abre |
+| CNBC | 403, "Access Denied" | abre |
+| C-SPAN | a página abre, o arquivo do vídeo dá 403 | abre e baixa |
+| Reuters | uma seção abriu uma vez; início, busca e matéria recusados ("Access is temporarily restricted") | recusada também no contêiner novo; o Chrome antigo do Mac abre |
+
+Nenhuma imagem da Reuters foi baixada pela VPS até aqui.
