@@ -145,10 +145,9 @@ def main() -> None:
     ]
     modo = os.environ.get("COLETOR_MODO", "parado").strip().lower()
     if modo == "fila":
-        processos.append(Processo("coletor", [
-            sys.executable, "/app/coletor_chrome.py", "--fila",
-            "--pasta", str(ACERVO), "--perfil", str(PERFIL), "--cdp-url", f"http://127.0.0.1:{CDP}",
-        ]))
+        processos.append(Processo("coletor", [sys.executable, "/app/vps/coletor_vps.py"], env={
+            "ACERVO_PATH": str(ACERVO), "COLETOR_CDP": f"http://127.0.0.1:{CDP}",
+        }))
     log(f"modo do coletor: {modo}; disco livre {shutil.disk_usage(DADOS).free // 2**30} GB")
 
     parar = {"sim": False}
