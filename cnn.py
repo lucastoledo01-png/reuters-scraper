@@ -1,8 +1,9 @@
 """Os vídeos da CNN para os Reels (16/12/2026, pedido do dono).
 
 A CNN publica a lista das notícias dos últimos dois dias em sitemap/news.xml, com
-os vídeos junto, e a página de cada vídeo declara o MP4 em 1080p e a legenda com
-tempo. Tudo responde ao agente declarado, dentro do robots.txt e também da VPS,
+os vídeos junto, e a página de cada vídeo declara o MP4 em 1080p. A legenda que
+ela declara é a de TV ao vivo, palavra por palavra e acumulando, e sairia repetida
+no Reel: ela não vai, e o worker transcreve o áudio. Tudo responde ao agente declarado, dentro do robots.txt e também da VPS,
 então aqui não há Chrome nem perfil. Recusa encerra a rodada, sem insistir.
 """
 from __future__ import annotations
@@ -58,13 +59,12 @@ def item_da_pagina(url: str, pagina: str) -> Optional[dict]:
             video = str(d.get("contentUrl") or "")
             if not re.match(r"https://[^\s]+\.mp4$", video):
                 continue
-            legenda = re.search(r"https://[^\"\s\\]+\.vtt", json.dumps(d))
             return {
                 "site": "cnn", "url": url,
                 "titulo": html.unescape(str(d.get("name") or d.get("headline") or "")).strip(),
                 "descricao": html.unescape(str(d.get("description") or "")).strip(),
                 "publicado_em": str(d.get("uploadDate") or ""),
-                "video_url": video, "legenda_vtt": legenda.group(0) if legenda else None,
+                "video_url": video, "legenda_vtt": None,
                 "legenda_texto": "", "transcricao": "", "segundos": _segundos(str(d.get("duration") or "")),
             }
     return None
@@ -88,7 +88,7 @@ def coletar(raiz: Path, servidor: str, segredo: str, enviar: bool = True, pausa_
             item = item_da_pagina(url, r.text) if r.status_code == 200 else None
             if item and item["titulo"] and (item["segundos"] or 0) <= MAXIMO_S:
                 itens.append(item)
-                print(f"  [cnn] {item['titulo'][:80]!r} ({item['segundos']} s, legenda {'sim' if item['legenda_vtt'] else 'não'})", flush=True)
+                print(f"  [cnn] {item['titulo'][:80]!r} ({item['segundos']} s)", flush=True)
             else:
                 enviados.add(url)  # Sem MP4 declarado, ou comprido demais: não volta na próxima rodada.
     gravados = 0

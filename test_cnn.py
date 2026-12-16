@@ -13,7 +13,7 @@ v = {"@type": "VideoObject", "contentUrl": "https://x.com/a-8000k.mp4", "name": 
      "duration": "PT1M5S", "caption": [{"contentUrl": "https://x.com/cc/a-cc.vtt"}]}
 pag = lambda d: f'<script type="application/ld+json">{json.dumps([d])}</script>'
 i = cnn.item_da_pagina(B + "b", pag(v))
-assert i and (i["titulo"], i["legenda_vtt"], i["segundos"]) == ("T & U", "https://x.com/cc/a-cc.vtt", 65.0), i
+assert i and (i["titulo"], i["legenda_vtt"], i["segundos"]) == ("T & U", None, 65.0), i
 assert cnn.item_da_pagina(B, pag({**v, "contentUrl": "https://x.com/logo.png"})) is None
 assert cnn.item_da_pagina(B, "<html></html>") is None
 print("ok cnn")
