@@ -17,6 +17,7 @@ import asyncio
 import json
 import os
 import random
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -35,6 +36,7 @@ from fontes import FontePausada, Guarda, classificar, fonte_de, segundos_do_retr
 TODAS = ("reuters_fotos", "reuters_noticias", "reuters_videos", "ap", "cnbc", "cspan")
 INTERVALO_S = 3 * 3600
 ESPERAS_DE_REDE = (5, 15, 45)
+VIDEOS_POR_ABA, VIDEOS_POR_RODADA = 2, 12
 EVENTOS_MAX = 3_000_000
 PAGINAS_DE_VIDEO = dict(videos_site.PAGINAS)
 
@@ -102,7 +104,7 @@ async def abrir(guarda: Guarda, page, url: str):
             resposta = await page.goto(url, wait_until="domcontentloaded", timeout=60_000)
             break
         except PlaywrightError as exc:
-            if "closed" in str(exc).lower():
+            if "closed" in str(exc).lower() or "crashed" in str(exc).lower():
                 raise
             guarda.registrar("rede", fonte=fonte, url=url, erro=str(exc).splitlines()[0][:160], nova_tentativa_s=espera)
             if espera is None:
@@ -120,6 +122,20 @@ async def abrir(guarda: Guarda, page, url: str):
     return None
 
 
+# Na AP o endereço do vídeo está no texto da página. Tocar o vídeo e os anúncios
+# só gasta memória: duas páginas passaram de 3 GB em 80 segundos (16/12/2026).
+SEM_TOCAR = {"ap"}
+TOCADOR = re.compile(r"\.(m3u8|mpd|ts|m4s|mp4|webm|aac)(\?|$)|jwpcdn\.com|jwplatform\.com|imasdk\.googleapis|doubleclick\.net|googlesyndication|taboola|amazon-adsystem", re.I)
+
+
+async def sem_tocar(rota) -> None:
+    pedido = rota.request
+    if pedido.resource_type == "media" or TOCADOR.search(pedido.url):
+        await rota.abort()
+    else:
+        await rota.continue_()
+
+
 class Abas:
     """Uma aba por fonte. A aba da fonte pausada fica como está, para a pessoa resolver."""
 
@@ -130,6 +146,8 @@ class Abas:
         aba = self.abas.get(nome)
         if aba is None or aba.is_closed():
             aba = self.abas[nome] = await self.context.new_page()
+            if nome in SEM_TOCAR:
+                await aba.route("**/*", sem_tocar)
         return aba
 
     async def fechar(self, nome: str, guarda: Guarda) -> None:
@@ -261,6 +279,21 @@ def novo_acervo(raiz: Path) -> dict:
     }
 
 
+async def videos_em_lotes(fonte: str, abas: Abas, guarda: Guarda, abrir_calado, raiz: Path, servidor: str, segredo: str) -> int:
+    """Dois vídeos por aba, entregues na hora. O Chrome guarda a memória de uma
+    página para a outra na mesma aba, e a lista inteira de uma vez passava de 3 GB."""
+    videos_site.PAGINAS, videos_site.MAX_POR_SITE = {fonte: PAGINAS_DE_VIDEO[fonte]}, VIDEOS_POR_ABA
+    gravados, ja = 0, set(videos_site._carregar(raiz / videos_site.ENVIADOS))
+    for _ in range(VIDEOS_POR_RODADA // VIDEOS_POR_ABA):
+        gravados += await videos_site.coletar_videos(await abas.pegar(fonte), abrir_calado, raiz, servidor, segredo)
+        await abas.fechar(fonte, guarda)
+        agora = set(videos_site._carregar(raiz / videos_site.ENVIADOS))
+        if agora == ja or not guarda.pode(fonte):
+            break
+        ja = agora
+    return gravados
+
+
 async def rodar(raiz: Path, cdp: str, servidor: str, segredo: str, ligadas: set[str]) -> None:
     diario = Diario(raiz)
     guarda = Guarda(raiz, avisar, diario)
@@ -274,6 +307,8 @@ async def rodar(raiz: Path, cdp: str, servidor: str, segredo: str, ligadas: set[
     feitas: dict[str, float] = {}
 
     async def abrir_calado(page, url, ao_captcha=None):
+        # Passar pela página vazia solta a memória do vídeo anterior antes do próximo.
+        await page.goto("about:blank")
         return await abrir(guarda, page, url)
 
     async with async_playwright() as p:
@@ -290,14 +325,14 @@ async def rodar(raiz: Path, cdp: str, servidor: str, segredo: str, ligadas: set[
                 proxima[nome] = time.monotonic() + INTERVALO_S
                 inicio, n, erro = time.monotonic(), 0, None
                 try:
-                    page = await abas.pegar(fonte)
                     if nome == "reuters_noticias":
+                        page = await abas.pegar(fonte)
                         n = await noticias_reuters.coletar_noticias(page, abrir_calado, raiz, servidor, segredo)
                     else:
-                        videos_site.PAGINAS = {fonte: PAGINAS_DE_VIDEO[fonte]}
-                        n = await videos_site.coletar_videos(page, abrir_calado, raiz, servidor, segredo)
+                        n = await videos_em_lotes(fonte, abas, guarda, abrir_calado, raiz, servidor, segredo)
                 except Exception as exc:
                     erro = f"{type(exc).__name__}: {exc}"[:200]
+                    proxima[nome] = time.monotonic() + 1800
                 diario("rodada", fonte=nome, gravados=n, segundos=round(time.monotonic() - inicio), erro=erro)
                 await abas.fechar(fonte, guarda)
             if fila and guarda.pode("reuters"):

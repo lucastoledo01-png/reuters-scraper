@@ -32,3 +32,15 @@ dele, e o coletor do computador continua igual.
 | Reuters | uma seção abriu uma vez; início, busca e matéria recusados ("Access is temporarily restricted") | recusada também no contêiner novo; o Chrome antigo do Mac abre |
 
 Nenhuma imagem da Reuters foi baixada pela VPS até aqui.
+
+### A Reuters recusa a automação, e não a VPS (16/12/2026, 16:00)
+
+O dono abriu uma matéria à mão na tela remota, sem captcha. Minutos depois o
+coletor pediu a MESMA matéria, no mesmo Chrome, perfil e IP, e recebeu 401,
+"Access is temporarily restricted". Nada aqui disfarça o navegador para passar:
+a Reuters fica no computador, ou entra por licença.
+
+### Memória
+
+A AP passava de 3 GB: o Chrome acumula na mesma aba de um vídeo para o outro.
+São dois vídeos por aba, entregues na hora, e a página não toca vídeo.

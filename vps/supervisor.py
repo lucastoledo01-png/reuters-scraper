@@ -138,6 +138,8 @@ def main() -> None:
             "--no-first-run", "--no-default-browser-check", "--start-maximized",
             # O contêiner não tem permissão para o sandbox do Chrome, e o /dev/shm tem 64 MB.
             "--no-sandbox", "--disable-dev-shm-usage",
+            # A página anterior guardada na memória somou 3 GB numa rodada da AP (16/12/2026).
+            "--disable-features=BackForwardCache",
             "about:blank",
         ], espera=4, calado=True),
         Processo("vnc", ["x11vnc", "-display", TELA, "-localhost", "-rfbport", "5900", "-nopw", "-forever", "-shared", "-quiet", "-noxdamage"], espera=1),
