@@ -66,6 +66,31 @@ class Diario:
         print(f"[{evento}] {json.dumps(campos, ensure_ascii=False)}", flush=True)
 
 
+async def ler_quando_assentar(page, status, prazo_s: float = 25.0):
+    """O HTML e o problema, depois de a página parar de mudar.
+
+    A verificação da AP passa sozinha em segundos num navegador comum, e o
+    primeiro status é 403: julgar na hora parava a fonte à toa (16/12/2026). O
+    aviso da Reuters mora num quadro à parte, então ele também é lido.
+    """
+    fim = time.monotonic() + prazo_s
+    while True:
+        html = await cc._conteudo_estavel(page)
+        quadros = ""
+        for f in page.frames[1:]:
+            if "captcha" in f.url:
+                try:
+                    quadros += " " + f.url + " " + await f.inner_text("body", timeout=3000)
+                except PlaywrightError:
+                    quadros += " " + f.url
+        texto = await page.evaluate("() => document.body ? document.body.innerText.length : 0")
+        # Página com texto de verdade vale pelo que mostra, e não pelo primeiro status.
+        tipo = classificar(200 if texto > 800 else status, quadros + html, await page.title(), page.url)
+        if tipo in (None, "ritmo", "login") or time.monotonic() >= fim:
+            return html, tipo
+        await asyncio.sleep(3)
+
+
 async def abrir(guarda: Guarda, page, url: str):
     """O HTML da página, ou None com a fonte pausada ou a rede fora."""
     fonte = fonte_de(url)
@@ -85,9 +110,8 @@ async def abrir(guarda: Guarda, page, url: str):
             await asyncio.sleep(espera)
     await cc._pausa_humana(2.0, 3.6)
     await cc._rolar_pagina(page)
-    html = await cc._conteudo_estavel(page)
     status = resposta.status if resposta else None
-    tipo = classificar(status, html, await page.title(), page.url)
+    html, tipo = await ler_quando_assentar(page, status)
     if tipo is None:
         guarda.abriu(fonte)
         return html
