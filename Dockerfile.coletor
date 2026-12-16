@@ -1,0 +1,26 @@
+# Coletor com Chrome de verdade e tela remota, para a VPS (16/12/2026).
+# Serviço `coletor` do projeto `euajournal` no EasyPanel. Ver vps/README.md.
+FROM python:3.11-slim-bookworm
+
+ENV PYTHONUNBUFFERED=1 CRAWL4AI_NO_CLOUD_NOTICE=1 TZ=America/Sao_Paulo HOME=/home/coletor
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl gnupg tzdata xvfb openbox x11vnc novnc ffmpeg procps unzip \
+    fonts-liberation fonts-noto-core fonts-noto-color-emoji dbus dbus-x11 tini libatomic1 \
+  && curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google.gpg \
+  && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google.gpg] https://dl.google.com/linux/chrome/deb/ stable main" > /etc/apt/sources.list.d/google-chrome.list \
+  && apt-get update && apt-get install -y --no-install-recommends google-chrome-stable \
+  && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt aiohttp yt-dlp
+
+COPY *.py ./
+COPY vps ./vps
+
+# UID próprio: o teto de processos (ulimit -u) conta por UID na máquina inteira.
+RUN useradd --uid 18733 --create-home coletor && mkdir -p /dados && chown -R coletor:coletor /dados /home/coletor
+EXPOSE 8080
+ENTRYPOINT ["/usr/bin/tini", "-g", "--"]
+CMD ["/bin/bash", "/app/vps/iniciar.sh"]
