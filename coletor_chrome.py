@@ -917,7 +917,8 @@ async def coletar_fila(raiz: Path, cdp_url: Optional[str], perfil: Path, max_url
                     # As notícias da Reuters (07/12/2026): ao começar e a cada 3 horas.
                     proximas_noticias = 0.0 if noticias else float("inf")
                     proximo_youtube = 0.0
-                    while True:
+                    # Com o Chrome fechado, cada página falharia na hora e o laço giraria em falso (16/12/2026).
+                    while browser.is_connected():
                         if noticias and noticias_reuters.pedido_pendente(raiz):
                             proximas_noticias = 0.0
                         if time.monotonic() >= proximas_noticias:
@@ -950,7 +951,7 @@ async def coletar_fila(raiz: Path, cdp_url: Optional[str], perfil: Path, max_url
                             continue
                         for item in pendentes:
                             # O pedido de notícias do Claude passa na frente da fila de fotos (07/12/2026).
-                            if noticias and noticias_reuters.pedido_pendente(raiz):
+                            if not browser.is_connected() or (noticias and noticias_reuters.pedido_pendente(raiz)):
                                 break
                             termo = item["termo"]
                             fila.retirar(termo)
@@ -1071,8 +1072,11 @@ async def coletar_fila(raiz: Path, cdp_url: Optional[str], perfil: Path, max_url
                                 print(f"[fila] falha ao relatar {termo}: {type(exc).__name__}: {exc}")
                             LOG.info("[fila] %s | %s | %s foto(s) | %.1fs", termo, estado, fotos, time.monotonic() - inicio)
                             print(f"[fila] {termo} | {estado} | {fotos} foto(s) | {time.monotonic() - inicio:.1f}s")
+                    LOG.error("[chrome] a janela fechou; saio para ser religado")
+                    raise SystemExit(3)
                 finally:
-                    await page.close()
+                    if browser.is_connected():
+                        await page.close()
                     if proc is not None:
                         print("[chrome] janela mantida para preservar a sessao; feche quando terminar.")
     finally:

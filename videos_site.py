@@ -49,6 +49,10 @@ ORIGINAL_BLOOMBERG = re.compile(r"https://bbgvod[^\s\"']*?akamaized\.net/[^\s\"'
 MAX_POR_SITE = 25  # 09/12/2026: 80% do dia é Reel de vídeo; 10 por dia rendia uns 4 na linha
 PAUSA = (4.0, 8.0)
 ENVIADOS = "_videos_enviados.json"
+# O que a página mostrou que não serve nunca (fora das 36 h, comprido demais).
+# Sem esta memória, os velhos no topo da lista eram reabertos a cada rodada e,
+# na VPS, o lote de dois acabava neles e a rodada parava (16/12/2026).
+VISTOS = "_videos_vistos.json"
 ID_REUTERS = re.compile(r"/video/watch/(idRW\d{4}(\d{2})(\d{2})(\d{4})RP\d)")
 DATA_BLOOMBERG = re.compile(r"/news/videos/(\d{4})-(\d{2})-(\d{2})/")
 PLAYLIST_REUTERS = re.compile(r"https://ajo\.prod\.reuters\.tv/v3/playlist/(\d+)/master\.m3u8")
@@ -78,6 +82,9 @@ def videos_do_dia(site: str, urls: list[str], agora: Optional[datetime] = None) 
         limpo = u.split("?")[0].split("#")[0]
         if site == "reuters" and not ID_REUTERS.search(limpo):
             continue
+        if site == "reuters":
+            # A página traz o mesmo vídeo com e sem a barra no fim, e ele entrava duas vezes (15/12/2026).
+            limpo = limpo.rstrip("/") + "/"
         if site == "bloomberg" and not DATA_BLOOMBERG.search(limpo):
             continue
         if site == "ap":
@@ -275,11 +282,12 @@ def _do_dia(publicado: str, agora: Optional[datetime] = None) -> bool:
     return d >= agora - timedelta(hours=36)
 
 
-async def _item_da_cspan(page, url: str, dados: dict, servidor: str, segredo: str) -> Optional[dict]:
+async def _item_da_cspan(page, url: str, dados: dict, servidor: str, segredo: str, vistos: set[str]) -> Optional[dict]:
     """Baixa o clip pelo Chrome, sobe o arquivo e devolve o item para /videos."""
     titulo = dados.get("titulo", "")
     if not _do_dia(dados.get("publicado_em", "")):
         print(f"  [videos] cspan: fora das últimas 36 h: {titulo[:70]!r}")
+        vistos.add(url)
         return None
     mestre = dados.get("conteudo") or ""
     if not (mestre.startswith("https://") and ".m3u8" in mestre):
@@ -289,6 +297,8 @@ async def _item_da_cspan(page, url: str, dados: dict, servidor: str, segredo: st
         clip = await cspan.baixar_clip(page, mestre)
     except Exception as e:
         print(f"  [videos] cspan: não baixou {titulo[:60]!r} ({e})")
+        if isinstance(e, cspan.ClipComprido):
+            vistos.add(url)
         return None
     arquivos = {"video": ("video.mp4", clip["video"], "video/mp4")}
     if clip["audio"]:
@@ -318,10 +328,12 @@ async def _item_da_cspan(page, url: str, dados: dict, servidor: str, segredo: st
     }
 
 
-async def _item_ap_cnbc(page, site: str, url: str, dados: dict) -> Optional[dict]:
+async def _item_ap_cnbc(page, site: str, url: str, dados: dict, vistos: set[str]) -> Optional[dict]:
     """AP e CNBC: o vídeo tem endereço público; aqui só se acha o melhor e a legenda."""
     titulo = dados.get("titulo", "")
     if site == "ap" and not _do_dia(dados.get("publicado_em", "")):
+        if dados.get("publicado_em"):
+            vistos.add(url)
         return None
     conteudo = dados.get("conteudo") or ""
     if site == "ap":
@@ -350,55 +362,12 @@ async def _item_ap_cnbc(page, site: str, url: str, dados: dict) -> Optional[dict
     }
 
 
-async def coletar_videos(page, abrir, raiz: Path, servidor: str, segredo: str) -> int:
-    """Lê a página de vídeos de cada site, abre os do dia e envia. Devolve quantos o servidor gravou."""
-    estado = raiz / ENVIADOS
-    enviados = _carregar(estado)
-    itens: list[dict] = []
-    for site, paginas in PAGINAS.items():
-        links: list[str] = []
-        for pagina in paginas:
-            html = await abrir(page, pagina)
-            if html is None:
-                print(f"[videos] não abriu {pagina} (bloqueio ou verificação de robô: resolva no Chrome e peça de novo)")
-                continue
-            hrefs = await page.evaluate("() => Array.from(document.querySelectorAll('a[href]')).map(a => a.href)")
-            links += [u for u in videos_do_dia(site, hrefs) if u not in enviados and u not in links]
-        for url in links[:MAX_POR_SITE]:
-            await asyncio.sleep(random.uniform(*PAUSA))
-            dados, midia = await _abrir_video(page, abrir, url)
-            if not dados:
-                continue
-            if site == "cspan":
-                item = await _item_da_cspan(page, url, dados, servidor, segredo)
-                if item:
-                    itens.append(item)
-                continue
-            if site in ("ap", "cnbc"):
-                item = await _item_ap_cnbc(page, site, url, dados)
-                if item:
-                    itens.append(item)
-                continue
-            video = _escolher_video(site, dados, midia)
-            if not video:
-                print(f"  [videos] {site}: sem endereço de vídeo em {url}")
-                continue
-            itens.append({
-                "site": site,
-                "url": url,
-                "titulo": _titulo_limpo(dados.get("titulo", "")),
-                "descricao": dados.get("descricao", ""),
-                "publicado_em": dados.get("publicado_em", "") or _data_do_endereco(url),
-                "video_url": video,
-                "legenda_vtt": legenda_da_reuters(video) if site == "reuters" else (original_da_bloomberg(midia)[1] if site == "bloomberg" else None),
-                "transcricao": dados.get("transcricao", ""),
-                "segundos": _segundos(dados.get("duracao", "")),
-            })
-            print(f"  [videos] {site}: {dados.get('titulo', '')[:80]!r}")
+def _guardar(caminho: Path, urls: set[str]) -> None:
+    caminho.write_text(json.dumps(sorted(urls)[-2000:]))
 
-    if not itens:
-        print("[videos] nada novo nos sites")
-        return 0
+
+def _entregar(raiz: Path, servidor: str, segredo: str, site: str, itens: list[dict]) -> int:
+    """Manda os vídeos de um site. Só sai da lista o que a plataforma aceitou."""
     with httpx.Client(timeout=httpx.Timeout(120.0, connect=15.0)) as client:
         resp = client.post(
             f"{servidor.rstrip('/')}/api/admin/acervo-worker/videos",
@@ -407,7 +376,79 @@ async def coletar_videos(page, abrir, raiz: Path, servidor: str, segredo: str) -
         )
         resp.raise_for_status()
         corpo = resp.json()
-    enviados.update(it["url"] for it in itens)
-    estado.write_text(json.dumps(sorted(enviados)[-500:]))
-    print(f"[videos] enviados {len(itens)}, gravados {corpo.get('gravados')}, já existiam {corpo.get('ja_existiam')}, recusados {len(corpo.get('recusados') or [])}")
+    recusados = corpo.get("recusados") or []
+    if corpo.get("ok"):
+        negados = {str(r.get("url")) for r in recusados}
+        _guardar(raiz / ENVIADOS, _carregar(raiz / ENVIADOS) | {i["url"] for i in itens if i["url"] not in negados})
+    print(f"[videos] {site}: enviados {len(itens)}, gravados {corpo.get('gravados')}, já existiam {corpo.get('ja_existiam')}, recusados {len(recusados)}")
     return int(corpo.get("gravados") or 0)
+
+
+async def _itens_do_site(page, abrir, site: str, pular: set[str], vistos: set[str], itens: list[dict], servidor: str, segredo: str) -> None:
+    links: list[str] = []
+    for pagina in PAGINAS[site]:
+        html = await abrir(page, pagina)
+        if html is None:
+            print(f"[videos] não abriu {pagina} (bloqueio ou verificação de robô: resolva no Chrome e peça de novo)")
+            continue
+        hrefs = await page.evaluate("() => Array.from(document.querySelectorAll('a[href]')).map(a => a.href)")
+        links += [u for u in videos_do_dia(site, hrefs) if u not in pular and u not in links]
+    for url in links[:MAX_POR_SITE]:
+        await asyncio.sleep(random.uniform(*PAUSA))
+        dados, midia = await _abrir_video(page, abrir, url)
+        if not dados:
+            continue
+        if site in ("cspan", "ap", "cnbc"):
+            item = await (_item_da_cspan(page, url, dados, servidor, segredo, vistos) if site == "cspan"
+                          else _item_ap_cnbc(page, site, url, dados, vistos))
+            if item:
+                itens.append(item)
+            continue
+        video = _escolher_video(site, dados, midia)
+        if not video:
+            print(f"  [videos] {site}: sem endereço de vídeo em {url}")
+            continue
+        itens.append({
+            "site": site,
+            "url": url,
+            "titulo": _titulo_limpo(dados.get("titulo", "")),
+            "descricao": dados.get("descricao", ""),
+            "publicado_em": dados.get("publicado_em", "") or _data_do_endereco(url),
+            "video_url": video,
+            "legenda_vtt": legenda_da_reuters(video) if site == "reuters" else (original_da_bloomberg(midia)[1] if site == "bloomberg" else None),
+            "transcricao": dados.get("transcricao", ""),
+            "segundos": _segundos(dados.get("duracao", "")),
+        })
+        print(f"  [videos] {site}: {dados.get('titulo', '')[:80]!r}")
+
+
+async def coletar_videos(page, abrir, raiz: Path, servidor: str, segredo: str) -> int:
+    """Lê cada site e entrega logo depois de cada um. Devolve quantos a plataforma gravou.
+
+    Até 16/12/2026 ia tudo num envio só, no fim: a plataforma lê 40 por envio, o
+    que passava disso era marcado como entregue sem ter chegado, e uma aba que
+    fechasse no último site perdia os anteriores.
+    """
+    gravados = 0
+    for site in PAGINAS:
+        vistos = _carregar(raiz / VISTOS)
+        pular = _carregar(raiz / ENVIADOS) | vistos
+        itens: list[dict] = []
+        erro: Optional[Exception] = None
+        try:
+            await _itens_do_site(page, abrir, site, pular, vistos, itens, servidor, segredo)
+        except Exception as e:
+            erro = e
+            print(f"[videos] {site}: parou no meio ({type(e).__name__}: {str(e).splitlines()[0][:120] if str(e) else ''})")
+        _guardar(raiz / VISTOS, vistos)
+        if itens:
+            try:
+                gravados += _entregar(raiz, servidor, segredo, site, itens)
+            except httpx.HTTPError as e:
+                # Nada foi marcado: a próxima rodada abre e manda de novo.
+                print(f"[videos] {site}: a entrega falhou ({type(e).__name__}), fica para a próxima rodada")
+        elif not erro:
+            print(f"[videos] {site}: nada novo")
+        if erro and ("closed" in str(erro).lower() or "crashed" in str(erro).lower()):
+            raise erro
+    return gravados

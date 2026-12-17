@@ -6,6 +6,7 @@ agora = datetime(2026, 12, 9, 20, tzinfo=timezone.utc)
 links = [
     "https://www.reuters.com/video/watch/idRW432709122026RP1/?chan=home",
     "https://www.reuters.com/video/watch/idRW432709122026RP1/",
+    "https://www.reuters.com/video/watch/idRW432709122026RP1",
     "https://www.reuters.com/video/watch/idRW111101122026RP1/",
     "https://www.reuters.com/video/",
 ]
@@ -69,3 +70,46 @@ assert ap_cnbc.video_da_cnbc(html, "") == "https://pdl-iphone-cnbc-com.akamaized
 assert ap_cnbc.video_da_cnbc("nada", "https://x/1_L.mp4") is None
 assert ap_cnbc.srt_para_vtt("1\n00:00:00,000 --> 00:00:04,215\nMelania Trump: I will read\n") == "WEBVTT\n\n1\n00:00:00.000 --> 00:00:04.215\nMelania Trump: I will read\n"
 print("ok ap cnbc")
+
+# A rodada entrega por site, guarda o que não serve e não perde o que veio antes de a aba fechar (16/12/2026).
+import asyncio, json, tempfile
+from pathlib import Path
+
+base = Path(tempfile.mkdtemp())
+enviados_teste: list = []
+
+
+async def itens_falsos(page, abrir, site, pular, vistos, itens, servidor, segredo):
+    if site == "ap":
+        vistos.add("velho")
+        itens.extend({"url": f"ap{i}"} for i in range(3) if f"ap{i}" not in pular)
+    elif site == "cnbc":
+        itens.append({"url": "cnbc1"})
+        raise RuntimeError("Target page, context or browser has been closed")
+
+
+class RespostaFalsa:
+    def __init__(self, n): self.n = n
+    def raise_for_status(self): pass
+    def json(self): return {"ok": True, "gravados": self.n, "ja_existiam": 0, "recusados": [{"url": "ap1", "motivo": "x"}]}
+
+
+class ClienteFalso:
+    def __init__(self, **_): pass
+    def __enter__(self): return self
+    def __exit__(self, *_): pass
+    def post(self, url, headers, json):
+        enviados_teste.append([i["url"] for i in json["itens"]])
+        return RespostaFalsa(len(json["itens"]))
+
+
+v._itens_do_site, v.httpx.Client, v.PAGINAS = itens_falsos, ClienteFalso, {"ap": [], "cnbc": []}
+try:
+    asyncio.run(v.coletar_videos(None, None, base, "https://x", "s"))
+    raise AssertionError("a aba fechada tem de subir")
+except RuntimeError as e:
+    assert "closed" in str(e)
+assert enviados_teste == [["ap0", "ap1", "ap2"], ["cnbc1"]], enviados_teste
+assert set(json.loads((base / v.ENVIADOS).read_text())) == {"ap0", "ap2", "cnbc1"}
+assert json.loads((base / v.VISTOS).read_text()) == ["velho"]
+print("ok entrega por site")

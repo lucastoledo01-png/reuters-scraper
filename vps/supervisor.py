@@ -140,6 +140,10 @@ def main() -> None:
             "--no-sandbox", "--disable-dev-shm-usage",
             # A página anterior guardada na memória somou 3 GB numa rodada da AP (16/12/2026).
             "--disable-features=BackForwardCache",
+            # Uma extensão de VPN gratuita no perfil fazia o Chrome sair por um IP
+            # compartilhado, e a AP passou a responder 403 (16/12/2026). Ela continua
+            # instalada; tirar esta linha a religa.
+            "--disable-extensions",
             "about:blank",
         ], espera=4, calado=True),
         Processo("vnc", ["x11vnc", "-display", TELA, "-localhost", "-rfbport", "5900", "-nopw", "-forever", "-shared", "-quiet", "-noxdamage"], espera=1),
