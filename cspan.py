@@ -18,7 +18,12 @@ from typing import Optional
 from urllib.parse import urljoin
 
 ID_DO_CLIP = re.compile(r"https://www\.c-span\.org/clip/[^/]+/[^/]+/(\d+)")
-SEGUNDOS_MAXIMOS = 300
+# A plataforma aceita até 360 s; a folga é da junção do áudio com o vídeo.
+SEGUNDOS_MAXIMOS = 350
+
+
+class ClipComprido(RuntimeError):
+    """Passou do teto: não adianta abrir de novo na próxima rodada."""
 
 _BAIXAR = """async (u) => {
   const x = await fetch(u);
@@ -107,7 +112,7 @@ async def baixar_clip(page, mestre_url: str) -> dict:
     if not arquivo_video:
         raise RuntimeError("playlist de vídeo sem arquivo inteiro (EXT-X-MAP)")
     if duracao > SEGUNDOS_MAXIMOS:
-        raise RuntimeError(f"clip de {round(duracao)} s, acima de {SEGUNDOS_MAXIMOS}")
+        raise ClipComprido(f"clip de {round(duracao)} s, acima de {SEGUNDOS_MAXIMOS}")
     saida = {"segundos": round(duracao, 1), "altura": mestre["altura"], "video": await _baixar(page, arquivo_video), "audio": None, "legenda": ""}
     if mestre["audio"]:
         arquivo_audio, _, _ = ler_playlist((await _baixar(page, mestre["audio"])).decode(), mestre["audio"])
