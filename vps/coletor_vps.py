@@ -37,7 +37,7 @@ from fontes import FontePausada, Guarda, classificar, fonte_de, segundos_do_retr
 TODAS = ("reuters_fotos", "reuters_noticias", "reuters_videos", "ap", "cnbc", "cspan", "cnn")
 INTERVALO_S = 3 * 3600
 ESPERAS_DE_REDE = (5, 15, 45)
-VIDEOS_POR_ABA, VIDEOS_POR_RODADA = 2, 12
+VIDEOS_POR_ABA, VIDEOS_POR_RODADA = 2, 24
 EVENTOS_MAX = 3_000_000
 PAGINAS_DE_VIDEO = dict(videos_site.PAGINAS)
 
@@ -284,11 +284,14 @@ async def videos_em_lotes(fonte: str, abas: Abas, guarda: Guarda, abrir_calado, 
     """Dois vídeos por aba, entregues na hora. O Chrome guarda a memória de uma
     página para a outra na mesma aba, e a lista inteira de uma vez passava de 3 GB."""
     videos_site.PAGINAS, videos_site.MAX_POR_SITE = {fonte: PAGINAS_DE_VIDEO[fonte]}, VIDEOS_POR_ABA
-    gravados, ja = 0, set(videos_site._carregar(raiz / videos_site.ENVIADOS))
+    def abertos() -> set[str]:
+        return videos_site._carregar(raiz / videos_site.ENVIADOS) | videos_site._carregar(raiz / videos_site.VISTOS)
+
+    gravados, ja = 0, abertos()
     for _ in range(VIDEOS_POR_RODADA // VIDEOS_POR_ABA):
         gravados += await videos_site.coletar_videos(await abas.pegar(fonte), abrir_calado, raiz, servidor, segredo)
         await abas.fechar(fonte, guarda)
-        agora = set(videos_site._carregar(raiz / videos_site.ENVIADOS))
+        agora = abertos()
         if agora == ja or not guarda.pode(fonte):
             break
         ja = agora
@@ -306,6 +309,7 @@ async def rodar(raiz: Path, cdp: str, servidor: str, segredo: str, ligadas: set[
     proxima = {f: 0.0 for f in ligadas if f != "reuters_fotos"}
     proximo_envio = proximo_resumo = 0.0
     feitas: dict[str, float] = {}
+    repetida: dict[str, float] = {}
 
     async def abrir_calado(page, url, ao_captcha=None):
         # Passar pela página vazia solta a memória do vídeo anterior antes do próximo.
@@ -318,7 +322,14 @@ async def rodar(raiz: Path, cdp: str, servidor: str, segredo: str, ligadas: set[
         abas = Abas(context)
         diario("partida", fontes=sorted(ligadas), abas=len(context.pages))
         while browser.is_connected():
+            paradas = {f for f in guarda.estado if not guarda.pode(f)}
             await vigiar(context, guarda)
+            for nome in proxima:
+                # A fonte que voltou perdeu a rodada dela: repete agora, no máximo uma vez por hora.
+                fonte = "reuters" if nome.startswith("reuters") else nome
+                if fonte in paradas and guarda.pode(fonte) and time.monotonic() - repetida.get(nome, -1e9) > 3600:
+                    repetida[nome] = time.monotonic()
+                    proxima[nome] = 0.0
             for nome in sorted(proxima):
                 fonte = "reuters" if nome.startswith("reuters") else nome
                 if time.monotonic() < proxima[nome] or not guarda.pode(fonte):
