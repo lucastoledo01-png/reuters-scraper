@@ -3,7 +3,7 @@
 
 Conecta via CDP (porta de depuracao) a uma janela do Google Chrome real,
 faz buscas pelas pautas informadas, abre materias/galerias como navegacao humana,
-extrai fotos >= 1200x800 (2400px quando disponivel) com contexto completo
+extrai fotos >= 1000x560 (2400px quando disponivel) com contexto completo
 (titulo, legenda, credito, URL), grava em pasta local com metadados EXIF/XMP e
 envia as fotos aprovadas no filtro da pauta para o servidor do eua.journal.
 
