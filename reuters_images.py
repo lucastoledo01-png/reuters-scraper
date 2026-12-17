@@ -12,7 +12,7 @@ Fluxo por pauta (linha do queries.txt — termo ou URL direta):
   3. Abre cada matéria/galeria (pausa aleatória 6–12 s), lê o JSON da página (Fusion/Arc XP)
      e monta a URL da CDN com width=2400.
   4. Dedupe GLOBAL pelo hash da URL original no catalogo_geral.json (antes de baixar).
-  5. Baixa em memória → Pillow valida ≥1200x800 e ≥80 KB → embute legenda/crédito/pauta/URL
+  5. Baixa em memória → Pillow valida ≥1000x560 e ≥80 KB → embute legenda/crédito/pauta/URL
      no próprio JPG (EXIF ImageDescription, XPComment, XMP, comentário JPEG) sem recomprimir
      → grava com nome semântico → atualiza metadata.json da pasta + catálogo mestre (JSON/CSV).
   6. Se o DataDome bloquear: para na hora, com aviso. O progresso já está salvo
@@ -61,8 +61,8 @@ PAUSA_ENTRE_MATERIAS = (6.0, 12.0)            # s, aleatório, entre aberturas n
 PAUSA_ENTRE_BUSCAS = (3.0, 6.0)               # s, entre páginas/consultas do DuckDuckGo
 PAUSA_ENTRE_IMAGENS = (0.8, 2.0)              # s, entre downloads na CDN
 
-MIN_WIDTH = 1200
-MIN_HEIGHT = 800
+MIN_WIDTH = 1000                              # o mesmo da plataforma (16/12/2026)
+MIN_HEIGHT = 560                              # 1000 px em 16:9; 800 recusava toda foto deitada de 1000 px
 MIN_FILE_SIZE_KB = 80
 TARGET_WIDTH = 2400                           # width forçado na CDN (resizer) da Reuters
 QUALIDADE_JPEG = 90                           # quality= pedido à CDN (o site usa 80)
