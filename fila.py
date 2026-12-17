@@ -16,10 +16,22 @@ from pathlib import Path
 ARQUIVO = "_fila.json"
 ESTADOS = {"pendente", "coletando", "ok", "sem_resultado", "captcha", "bloqueado", "erro"}
 COLETOR_ONLINE_SEGUNDOS = 120
+RENOVA_SEGUNDOS = 12 * 3600
 
 
 def _agora() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _pode_renovar(pauta: dict) -> bool:
+    """O termo atendido volta à fila no dia seguinte (17/12/2026): "Trump" ficava "ok" para sempre, sem foto nova."""
+    if pauta.get("estado") in ("sem_resultado", "erro"):
+        return True
+    try:
+        idade = datetime.now(timezone.utc) - datetime.fromisoformat(str(pauta.get("atualizada")))
+    except ValueError:
+        return True
+    return idade.total_seconds() > RENOVA_SEGUNDOS
 
 
 class Fila:
@@ -57,7 +69,7 @@ class Fila:
                 if not termo or len(termo) > 300:
                     continue
                 atual = d["pautas"].get(termo)
-                if atual and atual.get("estado") not in ("sem_resultado", "erro"):
+                if atual and not _pode_renovar(atual):
                     continue
                 d["pautas"][termo] = {"estado": "pendente", "story_id": t.get("story_id"),
                                       "criada": _agora(), "atualizada": _agora(), "fotos": 0, "motivo": None}
